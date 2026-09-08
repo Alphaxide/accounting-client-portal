@@ -81,6 +81,14 @@ const navItems: { id: View; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'reports', label: 'Reports', icon: BarChart3 },
 ]
 
+const clientNavItems: { id: View; label: string; icon: typeof LayoutDashboard }[] = [
+  { id: 'overview', label: 'My overview', icon: LayoutDashboard },
+  { id: 'documents', label: 'My documents', icon: Files },
+  { id: 'requests', label: 'Document requests', icon: ClipboardListIcon },
+  { id: 'tasks', label: 'Tasks & deadlines', icon: CheckSquare },
+  { id: 'reports', label: 'Messages', icon: MessageSquare },
+]
+
 const initialDocuments: DocumentRecord[] = [
   { id: 'DOC-1048', name: 'Bank Statement — January.pdf', client: 'ABC Ltd', category: 'Bank Statements', period: 'Jan 2026', date: 'Today, 9:42 AM', owner: 'Sophie Turner', status: 'Pending review', version: 1, source: 'Portal upload', size: '2.4 MB' },
   { id: 'DOC-1047', name: 'Payroll Summary — January.xlsx', client: 'Northstar Studio', category: 'Payroll', period: 'Jan 2026', date: 'Today, 8:16 AM', owner: 'Marcus Chen', status: 'Approved', version: 2, source: 'Google Drive', size: '842 KB' },
@@ -188,7 +196,7 @@ export default function Page() {
   const pageSubtitle = isClient ? 'Here’s what needs your attention at ABC Ltd.' : view === 'overview' ? 'Here’s what’s happening across your client portfolio.' : 'Keep your client work moving with a clear, shared workspace.'
 
   if (!isAuthenticated) {
-    return <LoginScreen onLogin={(role) => { setUserRole(role); setPortalMode(role === 'business' ? 'client' : 'firm'); setIsAuthenticated(true) }} />
+    return <LoginScreen onLogin={(role) => { setUserRole(role); setView('overview'); setPortalMode(role === 'business' ? 'client' : 'firm'); setMobileNav(false); setIsAuthenticated(true) }} />
   }
 
   return (
@@ -210,7 +218,7 @@ export default function Page() {
         </div>
         <nav className="flex-1 px-3 py-5" aria-label="Primary navigation">
           <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a1a19b]">Workspace</p>
-          {navItems.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => { setView(id); setPortalMode('firm'); setMobileNav(false) }} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium transition ${view === id && !isClient ? 'bg-[#eaf6e7] text-[#168708]' : 'text-[#62625d] hover:bg-[#f5f5f1] hover:text-[#202124]'}`}><Icon size={17} strokeWidth={1.8} /><span>{label}</span>{id === 'documents' && <span className="ml-auto rounded-full bg-[#f0f0eb] px-1.5 py-0.5 text-[10px] text-[#77776f]">12</span>}</button>)}
+          {(isClient ? clientNavItems : navItems).map(({ id, label, icon: Icon }) => <button key={id} onClick={() => { setView(id); if (!isClient) setPortalMode('firm'); setMobileNav(false); if (isClient) notify(`${label} is ready in your client portal.`) }} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium transition ${view === id && isClient ? 'bg-[#eaf6e7] text-[#168708]' : 'text-[#62625d] hover:bg-[#f5f5f1] hover:text-[#202124]'}`}><Icon size={17} strokeWidth={1.8} /><span>{label}</span>{isClient && id === 'requests' && <span className="ml-auto rounded-full bg-[#fff0ed] px-1.5 py-0.5 text-[10px] text-[#c95845]">3</span>}{!isClient && id === 'documents' && <span className="ml-auto rounded-full bg-[#f0f0eb] px-1.5 py-0.5 text-[10px] text-[#77776f]">12</span>}</button>)}
           <p className="px-3 pb-2 pt-7 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a1a19b]">Manage</p>
           <button onClick={() => { setView('admin'); setPortalMode('firm'); setMobileNav(false) }} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium ${view === 'admin' && !isClient ? 'bg-[#eaf6e7] text-[#168708]' : 'text-[#62625d] hover:bg-[#f5f5f1]'}`}><Settings2 size={17} strokeWidth={1.8} /><span>Admin settings</span></button>
           <button onClick={() => notify('Help center is opening soon.')} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium text-[#62625d] hover:bg-[#f5f5f1]"><CircleHelp size={17} strokeWidth={1.8} /><span>Help center</span></button>
