@@ -42,6 +42,7 @@ import {
 } from 'lucide-react'
 
 type View = 'overview' | 'clients' | 'documents' | 'requests' | 'tasks' | 'reports' | 'admin'
+type UserRole = 'accounting' | 'business'
 type DocStatus = 'Approved' | 'Pending review' | 'Rejected' | 'Missing'
 
 type DocumentRecord = {
@@ -124,6 +125,8 @@ function ClipboardListIcon(props: React.ComponentProps<typeof Files>) {
 }
 
 export default function Page() {
+  const [isAuthenticated, setIsAuthenticated] = useState(false)
+  const [userRole, setUserRole] = useState<UserRole>('accounting')
   const [view, setView] = useState<View>('overview')
   const [portalMode, setPortalMode] = useState<'firm' | 'client'>('firm')
   const [mobileNav, setMobileNav] = useState(false)
@@ -183,6 +186,10 @@ export default function Page() {
   const isClient = portalMode === 'client'
   const pageTitle = isClient ? 'Good morning, Alex' : view === 'overview' ? 'Good morning, Sophie' : navItems.find((item) => item.id === view)?.label ?? 'Workspace'
   const pageSubtitle = isClient ? 'Here’s what needs your attention at ABC Ltd.' : view === 'overview' ? 'Here’s what’s happening across your client portfolio.' : 'Keep your client work moving with a clear, shared workspace.'
+
+  if (!isAuthenticated) {
+    return <LoginScreen onLogin={(role) => { setUserRole(role); setPortalMode(role === 'business' ? 'client' : 'firm'); setIsAuthenticated(true) }} />
+  }
 
   return (
     <div className="min-h-screen bg-[#f7f7f5] text-[#202124]">
@@ -269,4 +276,17 @@ function UploadModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: () 
 function RequestModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: () => void }) { return <Modal title="Create document request" eyebrow="New client request" onClose={onClose}><div className="space-y-4"><label className="block text-xs font-medium">Request title<input defaultValue="February accounting documents" className="mt-1.5 h-10 w-full rounded-lg border border-[#e2e2dc] px-3 text-xs outline-none focus:border-[#8bcf7e]" /></label><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-medium">Client<select className="mt-1.5 h-10 w-full rounded-lg border border-[#e2e2dc] bg-white px-3 text-xs"><option>ABC Ltd</option><option>Northstar Studio</option><option>Lumen Works</option></select></label><label className="text-xs font-medium">Category<select className="mt-1.5 h-10 w-full rounded-lg border border-[#e2e2dc] bg-white px-3 text-xs"><option>General Correspondence</option><option>Bank Statements</option><option>Payroll</option></select></label></div><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-medium">Due date<input type="date" defaultValue="2026-02-20" className="mt-1.5 h-10 w-full rounded-lg border border-[#e2e2dc] px-3 text-xs" /></label><label className="text-xs font-medium">Priority<select className="mt-1.5 h-10 w-full rounded-lg border border-[#e2e2dc] bg-white px-3 text-xs"><option>Medium</option><option>High</option><option>Low</option></select></label></div><label className="block text-xs font-medium">Instructions<textarea rows={3} placeholder="Tell the client exactly what is needed..." className="mt-1.5 w-full resize-none rounded-lg border border-[#e2e2dc] p-3 text-xs outline-none focus:border-[#8bcf7e]" /></label><label className="flex items-center gap-2 text-xs text-[#62625d]"><input type="checkbox" defaultChecked className="accent-[#14a800]" /> Repeat monthly</label><div className="flex justify-end gap-2 border-t border-[#eeeeea] pt-4"><button onClick={onClose} className="rounded-lg border border-[#deded8] px-4 py-2.5 text-xs font-semibold text-[#62625d]">Cancel</button><button onClick={onSubmit} className="rounded-lg bg-[#14a800] px-4 py-2.5 text-xs font-semibold text-white">Create request</button></div></div></Modal> }
 
 function Modal({ title, eyebrow, onClose, children }: { title: string; eyebrow: string; onClose: () => void; children: React.ReactNode }) { return <div className="fixed inset-0 z-50 flex items-center justify-center p-4"><button className="absolute inset-0 bg-black/25" onClick={onClose} aria-label="Close modal" /><div className="relative max-h-[90vh] w-full max-w-[520px] overflow-y-auto rounded-xl border border-[#e2e2dc] bg-white p-6 shadow-2xl"><div className="mb-5 flex items-start justify-between"><div><p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#14a800]">{eyebrow}</p><h2 className="mt-1 text-lg font-semibold tracking-[-0.03em]">{title}</h2></div><button onClick={onClose} className="rounded-md p-1.5 text-[#777770] hover:bg-[#f5f5f1]" aria-label="Close"><X size={18} /></button></div>{children}</div></div> }
+
+function LoginScreen({ onLogin }: { onLogin: (role: UserRole) => void }) {
+  const [role, setRole] = useState<UserRole>('accounting')
+  const [email, setEmail] = useState(role === 'accounting' ? 'sophie@northstaraccounting.com' : 'alex@abcltd.com')
+  const [password, setPassword] = useState('password')
+
+  function selectRole(nextRole: UserRole) {
+    setRole(nextRole)
+    setEmail(nextRole === 'accounting' ? 'sophie@northstaraccounting.com' : 'alex@abcltd.com')
+  }
+
+  return <main className="flex min-h-screen bg-[#f7f7f5] text-[#202124]"><section className="hidden w-[46%] flex-col justify-between bg-[#173b1a] p-10 text-white lg:flex"><div><div className="flex items-center gap-2.5"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#14a800] text-sm font-bold">L</span><span className="text-lg font-semibold tracking-[-0.04em]">ledgerly</span></div><div className="mt-28 max-w-md"><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#b7e4ae]">Secure client workspaces</p><h1 className="mt-5 text-5xl font-semibold leading-[1.05] tracking-[-0.06em]">Keep every filing, request, and deadline moving.</h1><p className="mt-6 text-sm leading-6 text-[#d5e7d2]">A shared document workspace built for accounting teams and the businesses they support.</p></div></div><div className="flex items-center gap-3 text-xs text-[#b7d4b4]"><ShieldCheck size={16} /> Bank-grade access controls, audit-ready activity</div></section><section className="flex flex-1 items-center justify-center px-5 py-10 sm:px-10"><div className="w-full max-w-[430px]"><div className="mb-10 lg:hidden"><div className="flex items-center gap-2.5"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#14a800] text-sm font-bold text-white">L</span><span className="text-lg font-semibold tracking-[-0.04em]">ledgerly</span></div></div><div className="mb-8"><p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#14a800]">Welcome back</p><h2 className="mt-2 text-3xl font-semibold tracking-[-0.05em]">Sign in to Ledgerly</h2><p className="mt-2 text-sm text-[#777770]">Choose your workspace to continue.</p></div><div className="mb-6 grid grid-cols-2 gap-2 rounded-xl bg-[#ededE8] p-1"><button onClick={() => selectRole('accounting')} className={`rounded-lg px-3 py-3 text-left text-xs font-semibold transition ${role === 'accounting' ? 'bg-white text-[#168708] shadow-sm' : 'text-[#777770]'}`}><span className="block">Accounting team</span><span className="mt-1 block text-[10px] font-normal opacity-75">Manage client work</span></button><button onClick={() => selectRole('business')} className={`rounded-lg px-3 py-3 text-left text-xs font-semibold transition ${role === 'business' ? 'bg-white text-[#236294] shadow-sm' : 'text-[#777770]'}`}><span className="block">Business client</span><span className="mt-1 block text-[10px] font-normal opacity-75">Access your portal</span></button></div><form onSubmit={(event) => { event.preventDefault(); onLogin(role) }} className="space-y-4"><label className="block text-xs font-semibold">Work email<input value={email} onChange={(event) => setEmail(event.target.value)} type="email" required className="mt-2 h-11 w-full rounded-lg border border-[#deded8] bg-white px-3 text-sm outline-none transition focus:border-[#8bcf7e] focus:ring-2 focus:ring-[#dff4db]" /></label><label className="block text-xs font-semibold">Password<div className="relative mt-2"><input value={password} onChange={(event) => setPassword(event.target.value)} type="password" required className="h-11 w-full rounded-lg border border-[#deded8] bg-white px-3 text-sm outline-none transition focus:border-[#8bcf7e] focus:ring-2 focus:ring-[#dff4db]" /></div></label><div className="flex items-center justify-between text-xs"><label className="flex items-center gap-2 text-[#777770]"><input type="checkbox" defaultChecked className="accent-[#14a800]" /> Keep me signed in</label><button type="button" className="font-semibold text-[#14a800]">Forgot password?</button></div><button type="submit" className="h-11 w-full rounded-lg bg-[#14a800] text-sm font-semibold text-white shadow-sm transition hover:bg-[#108e00]">Continue as {role === 'accounting' ? 'accounting team' : 'business client'}</button></form><p className="mt-8 text-center text-[11px] leading-5 text-[#92928a]">Demo access is enabled for this preview. Production authentication, MFA, sessions, and tenant enforcement connect at the service layer.</p></div></section></main>
+}
 
