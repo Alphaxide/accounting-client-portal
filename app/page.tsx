@@ -1,345 +1,572 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
-  AlertTriangle,
-  ArrowUpRight,
-  BarChart3,
-  Bell,
-  Building2,
-  CalendarDays,
-  Check,
-  Database,
-  ExternalLink,
-  FileCheck2,
-  Tags,
-  Zap,
-  CheckCircle2,
-  CheckSquare,
-  ChevronDown,
-  CircleHelp,
-  Clock3,
-  Cloud,
-  Download,
-  Eye,
-  FileText,
-  Files,
-  Filter,
-  FolderOpen,
-  HelpCircle,
-  History,
-  LayoutDashboard,
-  Menu,
-  MessageSquare,
-  MoreHorizontal,
-  Paperclip,
-  Plus,
-  RefreshCw,
-  Search,
-  Send,
-  Settings2,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-  UploadCloud,
-  Users,
-  X,
-  XCircle,
+  Bell, Building2, CalendarDays, ChartNoAxesColumn, CheckSquare, ChevronDown, CircleHelp, Cloud, Files,
+  LayoutDashboard, Menu, MessageSquare, Plus, Search, Settings2, X,
 } from 'lucide-react'
+import { AdminView } from '@/components/portal-admin'
+import { MessagesView } from '@/components/portal-messages'
+import { CompanyDrawer } from '@/components/portal-company'
+import { DocumentDrawer, RequestDrawer, RequestModal, UploadModal } from '@/components/portal-details'
+import { ClientsView, Dashboard, DocumentsView, IntegrationsView, ReportsView, RequestsView, TasksView, type View } from '@/components/portal-views'
+import { Empty, Feedback, Field, Panel, Surface, field, panel, primary, secondary } from '@/components/portal-ui'
+import {
+  documentStatus, formatDate, formatTime, portal, PortalError, readIdentity, readWorkspace, roleNames, todayInNairobi,
+  type DocumentRecord, type Identity, type RequestRecord, type WorkItem, type WorkspaceData,
+} from '@/lib/portal'
 
-type View = 'overview' | 'clients' | 'documents' | 'requests' | 'tasks' | 'reports' | 'integrations' | 'admin'
-type UserRole = 'accounting' | 'business'
-type DocStatus = 'Approved' | 'Pending review' | 'Rejected' | 'Missing'
+const navigation = [
+  { id: 'overview', firm: 'Overview', client: 'My overview', icon: LayoutDashboard },
+  { id: 'clients', firm: 'Clients', client: '', icon: Building2 },
+  { id: 'documents', firm: 'Documents', client: 'My documents', icon: Files },
+  { id: 'requests', firm: 'Requests', client: 'Document requests', icon: Files },
+  { id: 'tasks', firm: 'Tasks & deadlines', client: 'Tasks & deadlines', icon: CheckSquare },
+  { id: 'reports', firm: 'Reports', client: '', icon: ChartNoAxesColumn },
+  { id: 'messages', firm: 'Messages', client: 'Messages', icon: MessageSquare },
+  { id: 'integrations', firm: 'Integrations', client: 'Connected apps', icon: Cloud },
+] as const
 
-type DocumentRecord = {
-  id: string
-  name: string
-  client: string
-  category: string
-  period: string
-  date: string
-  owner: string
-  status: DocStatus
-  version: number
-  source: string
-  size: string
-}
-
-type RequestRecord = {
-  id: string
-  title: string
-  client: string
-  category: string
-  due: string
-  priority: 'High' | 'Medium' | 'Low'
-  status: 'Open' | 'In progress' | 'Overdue' | 'Complete'
-  recurring?: string
-}
-
-type TaskRecord = { id: string; title: string; client: string; due: string; priority: 'High' | 'Medium' | 'Low'; status: 'Upcoming' | 'Due today' | 'Overdue' | 'Completed' }
-
-const navItems: { id: View; label: string; icon: typeof LayoutDashboard }[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'clients', label: 'Clients', icon: Building2 },
-  { id: 'documents', label: 'Documents', icon: Files },
-  { id: 'requests', label: 'Requests', icon: ClipboardListIcon },
-  { id: 'tasks', label: 'Tasks & deadlines', icon: CheckSquare },
-  { id: 'reports', label: 'Reports', icon: BarChart3 },
-  { id: 'integrations', label: 'Integrations', icon: Cloud },
-]
-
-const clientNavItems: { id: View; label: string; icon: typeof LayoutDashboard }[] = [
-  { id: 'overview', label: 'My overview', icon: LayoutDashboard },
-  { id: 'documents', label: 'My documents', icon: Files },
-  { id: 'requests', label: 'Document requests', icon: ClipboardListIcon },
-  { id: 'tasks', label: 'Tasks & deadlines', icon: CheckSquare },
-  { id: 'reports', label: 'Messages', icon: MessageSquare },
-  { id: 'integrations', label: 'Connected apps', icon: Cloud },
-]
-
-const initialDocuments: DocumentRecord[] = [
-  { id: 'DOC-1048', name: 'Bank Statement — January.pdf', client: 'ABC Ltd', category: 'Bank Statements', period: 'Jan 2026', date: 'Today, 9:42 AM', owner: 'Sophie Turner', status: 'Pending review', version: 1, source: 'Portal upload', size: '2.4 MB' },
-  { id: 'DOC-1047', name: 'Payroll Summary — January.xlsx', client: 'Northstar Studio', category: 'Payroll', period: 'Jan 2026', date: 'Today, 8:16 AM', owner: 'Marcus Chen', status: 'Approved', version: 2, source: 'Google Drive', size: '842 KB' },
-  { id: 'DOC-1046', name: 'VAT Return Q4.pdf', client: 'Lumen Works', category: 'VAT', period: 'Q4 2025', date: 'Yesterday, 4:30 PM', owner: 'Olivia Brooks', status: 'Approved', version: 1, source: 'Portal upload', size: '1.1 MB' },
-  { id: 'DOC-1045', name: 'Expense Receipts — December.zip', client: 'ABC Ltd', category: 'Expense Receipts', period: 'Dec 2025', date: 'Yesterday, 2:10 PM', owner: 'Jamie Wilson', status: 'Rejected', version: 2, source: 'Portal upload', size: '18.6 MB' },
-  { id: 'DOC-1044', name: 'Sales Invoices — January.zip', client: 'Brightline Goods', category: 'Sales Invoices', period: 'Jan 2026', date: 'Jan 28, 2026', owner: 'Sophie Turner', status: 'Approved', version: 3, source: 'Dropbox', size: '24.1 MB' },
-  { id: 'DOC-1043', name: 'Management Accounts.pdf', client: 'Fable & Co', category: 'Management Accounts', period: 'Dec 2025', date: 'Jan 27, 2026', owner: 'Marcus Chen', status: 'Pending review', version: 1, source: 'Portal upload', size: '3.8 MB' },
-]
-
-const initialRequests: RequestRecord[] = [
-  { id: 'REQ-241', title: 'January bank statement', client: 'ABC Ltd', category: 'Bank Statements', due: 'Feb 10, 2026', priority: 'High', status: 'Open', recurring: 'Monthly' },
-  { id: 'REQ-240', title: 'Payroll report + pension schedule', client: 'Northstar Studio', category: 'Payroll', due: 'Feb 12, 2026', priority: 'High', status: 'In progress', recurring: 'Monthly' },
-  { id: 'REQ-239', title: 'Q4 VAT supporting documents', client: 'Lumen Works', category: 'VAT', due: 'Feb 5, 2026', priority: 'Medium', status: 'Overdue' },
-  { id: 'REQ-238', title: 'January sales invoices', client: 'Brightline Goods', category: 'Sales Invoices', due: 'Feb 15, 2026', priority: 'Medium', status: 'Complete', recurring: 'Monthly' },
-]
-
-const initialTasks: TaskRecord[] = [
-  { id: 'TSK-91', title: 'Submit January bank statements', client: 'ABC Ltd', due: 'Due today', priority: 'High', status: 'Due today' },
-  { id: 'TSK-90', title: 'Review VAT supporting documents', client: 'Lumen Works', due: 'Feb 5, 2026', priority: 'High', status: 'Overdue' },
-  { id: 'TSK-89', title: 'Approve payroll schedule', client: 'Northstar Studio', due: 'Feb 12, 2026', priority: 'Medium', status: 'Upcoming' },
-  { id: 'TSK-88', title: 'Send year-end checklist', client: 'Fable & Co', due: 'Jan 30, 2026', priority: 'Low', status: 'Completed' },
-]
-
-const clientRows = [
-  { name: 'ABC Ltd', initials: 'AB', color: 'lime', industry: 'Retail & ecommerce', completion: 74, issue: '2 missing', accountant: 'Sophie Turner', next: 'Bank statement due today', status: 'Needs attention' },
-  { name: 'Northstar Studio', initials: 'NS', color: 'purple', industry: 'Creative services', completion: 91, issue: '1 pending review', accountant: 'Marcus Chen', next: 'Payroll report · Feb 12', status: 'On track' },
-  { name: 'Lumen Works', initials: 'LW', color: 'blue', industry: 'Professional services', completion: 68, issue: 'Overdue request', accountant: 'Olivia Brooks', next: 'VAT documents · overdue', status: 'At risk' },
-  { name: 'Brightline Goods', initials: 'BG', color: 'orange', industry: 'Wholesale', completion: 100, issue: 'Complete', accountant: 'Sophie Turner', next: 'Nothing due', status: 'Complete' },
-]
-
-const storageProviders = [
-  { name: 'Google Drive', kind: 'Storage', detail: 'Folder sync, version history, and client workspaces', icon: Cloud, tone: 'green', status: 'Ready to connect' },
-  { name: 'Google Sheets', kind: 'Accounting data', detail: 'Map checklists, trackers, and reporting workbooks', icon: FileCheck2, tone: 'blue', status: 'Ready to connect' },
-  { name: 'Dropbox', kind: 'Storage', detail: 'Import and sync client folders without duplicates', icon: Cloud, tone: 'blue', status: 'Ready to connect' },
-  { name: 'Microsoft OneDrive', kind: 'Storage', detail: 'Sync files for Microsoft 365 client teams', icon: Cloud, tone: 'purple', status: 'Ready to connect' },
-  { name: 'SharePoint', kind: 'Storage', detail: 'Connect team sites and compliance libraries', icon: Database, tone: 'blue', status: 'Ready to connect' },
-  { name: 'Box', kind: 'Storage', detail: 'Enterprise folders, retention, and permissions', icon: Cloud, tone: 'orange', status: 'Ready to connect' },
-  { name: 'Amazon S3', kind: 'Storage', detail: 'Bring your own bucket with encrypted object storage', icon: Database, tone: 'orange', status: 'Ready to connect' },
-]
-
-const checklist = [
-  ['Bank Statement', 'Approved', 'Jan 2026'],
-  ['Sales Invoices', 'Approved', 'Jan 2026'],
-  ['Purchase Invoices', 'Approved', 'Jan 2026'],
-  ['Payroll Report', 'Pending review', 'Jan 2026'],
-  ['Expense Receipts', 'Rejected', 'Jan 2026'],
-  ['VAT Report', 'Missing', 'Jan 2026'],
-]
-
-function ClipboardListIcon(props: React.ComponentProps<typeof Files>) {
-  return <Files {...props} />
-}
+type Dialog =
+  | { type: 'document'; key: string }
+  | { type: 'request'; id: string }
+  | { type: 'upload'; request?: RequestRecord; replacement?: DocumentRecord }
+  | { type: 'task'; item: WorkItem }
+  | { type: 'company'; engagement?: string }
+  | { type: 'create' | 'help' | 'search' }
 
 export default function Page() {
-  const [isAuthenticated, setIsAuthenticated] = useState(false)
-  const [userRole, setUserRole] = useState<UserRole>('accounting')
+  const [identity, setIdentity] = useState<Identity | null>(null)
+  const [sessionLoading, setSessionLoading] = useState(true)
+  const [sessionError, setSessionError] = useState('')
+  const [workspaceId, setWorkspaceId] = useState('')
+  const [current, setCurrent] = useState<WorkspaceData | null>(null)
+  const [workspaceError, setWorkspaceError] = useState('')
   const [view, setView] = useState<View>('overview')
-  const [portalMode, setPortalMode] = useState<'firm' | 'client'>('firm')
-  const [mobileNav, setMobileNav] = useState(false)
-  const [documents, setDocuments] = useState(initialDocuments)
-  const [requests, setRequests] = useState(initialRequests)
-  const [tasks, setTasks] = useState(initialTasks)
   const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState('All statuses')
-  const [showUpload, setShowUpload] = useState(false)
-  const [showRequest, setShowRequest] = useState(false)
-  const [selectedDocument, setSelectedDocument] = useState<DocumentRecord | null>(null)
-  const [showNotifications, setShowNotifications] = useState(false)
+  const [mobile, setMobile] = useState(false)
+  const [profile, setProfile] = useState(false)
+  const [notifications, setNotifications] = useState(false)
+  const [notificationRead, setNotificationRead] = useState('')
+  const [engagementId, setEngagementId] = useState('')
+  const [dialog, setDialog] = useState<Dialog | null>(null)
+  const [revision, setRevision] = useState(0)
   const [toast, setToast] = useState('')
+  const [sessionRevision, setSessionRevision] = useState(0)
+  const workspace = identity?.workspaces.find((item) => item.id === workspaceId)
+  const data = current?.navigation.id === workspaceId ? current : null
+  const isClient = workspace?.kind === 'client'
+  const readKey = identity && workspace ? 'ledgerly-read:' + identity.email + ':' + workspace.id : ''
 
-  const filteredDocuments = useMemo(() => documents.filter((doc) => {
-    const term = search.toLowerCase()
-    const matchesTerm = !term || [doc.name, doc.client, doc.category, doc.owner, doc.period].some((value) => value.toLowerCase().includes(term))
-    const matchesStatus = statusFilter === 'All statuses' || doc.status === statusFilter
-    return matchesTerm && matchesStatus
-  }), [documents, search, statusFilter])
+  useEffect(() => {
+    setNotificationRead(readKey ? localStorage.getItem(readKey) ?? '' : '')
+  }, [readKey])
 
-  function notify(message: string) {
-    setToast(message)
-    window.setTimeout(() => setToast(''), 3200)
+  useEffect(() => {
+    const controller = new AbortController()
+    readIdentity(controller.signal).then((account) => {
+      setIdentity(account)
+      const saved = localStorage.getItem('ledgerly-workspace')
+      setWorkspaceId(account.workspaces.find((item) => item.id === saved)?.id ?? account.workspaces[0]?.id ?? '')
+      if (!account.workspaces.length && account.platformAdmin) setView('admin')
+      setSessionError('')
+    }).catch((error: Error) => {
+      if (controller.signal.aborted) return
+      if (!(error instanceof PortalError && error.status === 401)) setSessionError(error.message)
+    }).finally(() => { if (!controller.signal.aborted) setSessionLoading(false) })
+    return () => controller.abort()
+  }, [sessionRevision])
+
+  useEffect(() => {
+    if (!workspace) return
+    const controller = new AbortController()
+    readWorkspace(workspace, controller.signal).then((value) => { setCurrent(value); setWorkspaceError('') })
+      .catch((error: Error) => {
+        if (controller.signal.aborted) return
+        if (error instanceof PortalError && error.status === 401) {
+          setIdentity(null)
+          setCurrent(null)
+          setDialog(null)
+          setSessionError(error.message)
+        } else {
+          setCurrent(null)
+          setWorkspaceError(error.message)
+        }
+      })
+    return () => controller.abort()
+  }, [workspace, revision])
+
+  useEffect(() => {
+    if (!workspace) return
+    const refresh = () => { if (!document.hidden) setRevision((value) => value + 1) }
+    const activeScans = data?.documents.some((doc) => doc.scan_status === 'pending')
+    const interval = window.setInterval(refresh, activeScans ? 15_000 : 60_000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => { window.clearInterval(interval); document.removeEventListener('visibilitychange', refresh) }
+  }, [workspace, data])
+
+  useEffect(() => {
+    if (!toast) return
+    const timeout = window.setTimeout(() => setToast(''), 4500)
+    return () => window.clearTimeout(timeout)
+  }, [toast])
+
+  async function signIn(email: string, password: string, remember: boolean, kind: 'firm' | 'client') {
+    await portal('sign-in', { data: { email, password, remember } })
+    const account = await readIdentity()
+    setIdentity(account)
+    const target = account.workspaces.find((item) => item.kind === kind) ?? account.workspaces[0]
+    switchWorkspace(target?.id ?? '')
+    if (!target && account.platformAdmin) setView('admin')
+    setSessionError('')
   }
 
-  function handleApprove(doc: DocumentRecord) {
-    setDocuments((current) => current.map((item) => item.id === doc.id ? { ...item, status: 'Approved' } : item))
-    setSelectedDocument(null)
-    notify(`${doc.name} approved and the client has been notified.`)
+  async function signOut() {
+    setProfile(false)
+    setMobile(false)
+    setNotifications(false)
+    setDialog(null)
+    setCurrent(null)
+    setIdentity(null)
+    setView('overview')
+    setSessionLoading(true)
+    try {
+      await portal('sign-out', { data: {} })
+      setSessionError('')
+    } catch (error) {
+      setSessionError((error as Error).message)
+    } finally {
+      setSessionLoading(false)
+    }
   }
 
-  function handleReject(doc: DocumentRecord) {
-    setDocuments((current) => current.map((item) => item.id === doc.id ? { ...item, status: 'Rejected', version: item.version + 1 } : item))
-    setSelectedDocument(null)
-    notify(`${doc.name} marked for resubmission.`)
+  function switchWorkspace(id: string) {
+    setWorkspaceId(id)
+    if (id) localStorage.setItem('ledgerly-workspace', id)
+    setWorkspaceError('')
+    setCurrent(null)
+    setDialog(null)
+    setEngagementId('')
+    setNotificationRead('')
+    setNotifications(false)
+    setProfile(false)
+    setMobile(false)
+    setView('overview')
+    setSearch('')
   }
 
-  function completeTask(id: string) {
-    setTasks((current) => current.map((task) => task.id === id ? { ...task, status: 'Completed' } : task))
-    notify('Task marked complete.')
+  function navigate(next: View) {
+    setView(next)
+    setMobile(false)
+    setProfile(false)
+    setNotifications(false)
+    if (next !== 'documents') setEngagementId('')
+    if (next === 'requests' || next === 'documents') reload()
   }
 
-  function submitUpload() {
-    const newDocument: DocumentRecord = { id: `DOC-${1050 + documents.length}`, name: 'January documents.pdf', client: 'ABC Ltd', category: 'General Correspondence', period: 'Jan 2026', date: 'Just now', owner: 'You', status: 'Pending review', version: 1, source: 'Portal upload', size: '4.2 MB' }
-    setDocuments((current) => [newDocument, ...current])
-    setShowUpload(false)
-    notify('Upload complete. Your accountant has been notified.')
+  function reload(note?: string) {
+    setRevision((value) => value + 1)
+    if (note) setToast(note)
   }
 
-  function createRequest() {
-    setRequests((current) => [{ id: `REQ-${242 + current.length}`, title: 'February accounting documents', client: 'ABC Ltd', category: 'General Correspondence', due: 'Feb 20, 2026', priority: 'Medium', status: 'Open' }, ...current])
-    setShowRequest(false)
-    notify('New document request created.')
+  function showDocument(doc: DocumentRecord) {
+    setDialog({ type: 'document', key: doc.key })
   }
 
-  const isClient = portalMode === 'client'
-  const pageTitle = isClient ? 'Good morning, Alex' : view === 'overview' ? 'Good morning, Sophie' : navItems.find((item) => item.id === view)?.label ?? 'Workspace'
-  const pageSubtitle = isClient ? 'Here’s what needs your attention at ABC Ltd.' : view === 'overview' ? 'Here’s what’s happening across your client portfolio.' : 'Keep your client work moving with a clear, shared workspace.'
-
-  if (!isAuthenticated) {
-    return <LoginScreen onLogin={(role) => { setUserRole(role); setView('overview'); setPortalMode(role === 'business' ? 'client' : 'firm'); setMobileNav(false); setIsAuthenticated(true) }} />
+  function showRequest(request: RequestRecord) {
+    setDialog({ type: 'request', id: request.id })
   }
 
-  return (
-    <div className="min-h-screen bg-[#f7f7f5] text-[#202124]">
-      <aside className={`fixed inset-y-0 left-0 z-40 flex w-[244px] flex-col border-r border-[#e7e7e3] bg-white transition-transform lg:translate-x-0 ${mobileNav ? 'translate-x-0' : '-translate-x-full'}`}>
-        <div className="flex h-[72px] items-center justify-between border-b border-[#eeeeea] px-6">
-          <button className="flex items-center gap-2.5" onClick={() => { setPortalMode('firm'); setView('overview') }} aria-label="Go to Ledgerly home">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#14a800] text-sm font-bold text-white">L</span>
-            <span className="text-[17px] font-semibold tracking-[-0.03em]">ledgerly</span>
-          </button>
-          <button className="rounded-md p-1 text-[#7a7a74] lg:hidden" onClick={() => setMobileNav(false)} aria-label="Close navigation"><X size={18} /></button>
-        </div>
-        <div className="border-b border-[#eeeeea] px-4 py-4">
-          <button className="flex w-full items-center gap-3 rounded-lg border border-[#e5e5df] bg-[#fafaf8] px-3 py-2.5 text-left" onClick={() => setPortalMode(isClient ? 'firm' : 'client')}>
-            <span className={`flex h-8 w-8 items-center justify-center rounded-md text-xs font-bold ${isClient ? 'bg-[#dceeff] text-[#236294]' : 'bg-[#e6f5e2] text-[#1f7a13]'}`}>{isClient ? 'AB' : 'NA'}</span>
-            <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{isClient ? 'ABC Ltd' : 'Northstar Accounting'}</span><span className="block truncate text-[11px] text-[#85857d]">{isClient ? 'Client portal' : 'Firm workspace'}</span></span>
-            <ChevronDown size={15} className="text-[#93938b]" />
-          </button>
-        </div>
-        <nav className="flex-1 px-3 py-5" aria-label="Primary navigation">
-          <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a1a19b]">Workspace</p>
-          {(isClient ? clientNavItems : navItems).map(({ id, label, icon: Icon }) => <button key={id} onClick={() => { setView(id); if (!isClient) setPortalMode('firm'); setMobileNav(false); if (isClient) notify(`${label} is ready in your client portal.`) }} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium transition ${view === id && isClient ? 'bg-[#eaf6e7] text-[#168708]' : 'text-[#62625d] hover:bg-[#f5f5f1] hover:text-[#202124]'}`}><Icon size={17} strokeWidth={1.8} /><span>{label}</span>{isClient && id === 'requests' && <span className="ml-auto rounded-full bg-[#fff0ed] px-1.5 py-0.5 text-[10px] text-[#c95845]">3</span>}{!isClient && id === 'documents' && <span className="ml-auto rounded-full bg-[#f0f0eb] px-1.5 py-0.5 text-[10px] text-[#77776f]">12</span>}</button>)}
-          <p className="px-3 pb-2 pt-7 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a1a19b]">Manage</p>
-          <button onClick={() => { setView('admin'); setPortalMode('firm'); setMobileNav(false) }} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium ${view === 'admin' && !isClient ? 'bg-[#eaf6e7] text-[#168708]' : 'text-[#62625d] hover:bg-[#f5f5f1]'}`}><Settings2 size={17} strokeWidth={1.8} /><span>Admin settings</span></button>
-          <button onClick={() => notify('Help center is opening soon.')} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium text-[#62625d] hover:bg-[#f5f5f1]"><CircleHelp size={17} strokeWidth={1.8} /><span>Help center</span></button>
-        </nav>
-        <div className="border-t border-[#eeeeea] p-4"><div className="flex items-center gap-3"><div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#282828] text-xs font-semibold text-white">ST</div><div className="min-w-0"><p className="truncate text-xs font-semibold">Sophie Turner</p><p className="truncate text-[11px] text-[#85857d]">Super admin</p></div><MoreHorizontal className="ml-auto text-[#9a9a91]" size={17} /></div></div>
-      </aside>
+  function showTask(item: WorkItem) {
+    const request = item.kind === 'document_request' && data?.requests.find((request) => request.id === item.id)
+    if (request) showRequest(request)
+    else setDialog({ type: 'task', item })
+  }
 
-      <div className="lg:pl-[244px]">
-        <header className="sticky top-0 z-30 flex h-[72px] items-center gap-4 border-b border-[#e7e7e3] bg-white/95 px-4 backdrop-blur sm:px-7">
-          <button className="rounded-md p-2 text-[#60605a] lg:hidden" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={19} /></button>
-          <div className="relative hidden max-w-[360px] flex-1 sm:block"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9b9b93]" size={17} /><input aria-label="Search workspace" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search clients, documents, requests..." className="h-10 w-full rounded-lg border border-[#e3e3de] bg-[#fafaf8] pl-10 pr-4 text-xs outline-none placeholder:text-[#9d9d96] focus:border-[#8bcf7e] focus:ring-2 focus:ring-[#dff4db]" /></div>
-          <div className="ml-auto flex items-center gap-2"><button className="hidden items-center gap-2 rounded-lg border border-[#e4e4df] px-3 py-2 text-xs font-medium text-[#5e5e58] hover:bg-[#fafaf8] sm:flex" onClick={() => notify('Workspace switcher opened.')}><Building2 size={15} />{isClient ? 'ABC Ltd' : 'All clients'}<ChevronDown size={14} /></button><button className="relative rounded-lg p-2 text-[#66665f] hover:bg-[#f4f4f0]" onClick={() => setShowNotifications((value) => !value)} aria-label="Notifications"><Bell size={18} />{!isClient && <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#e35b45]" />}</button><button className="rounded-lg p-2 text-[#66665f] hover:bg-[#f4f4f0]" onClick={() => notify('Help center is opening soon.')} aria-label="Help"><HelpCircle size={18} /></button><div className="hidden h-7 w-px bg-[#e9e9e4] sm:block" /><button className="flex items-center gap-2" onClick={() => notify('Profile menu opened.')}><div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#282828] text-[10px] font-semibold text-white">ST</div><ChevronDown size={14} className="text-[#96968e]" /></button></div>
-          {showNotifications && <div className="absolute right-5 top-[62px] w-[320px] rounded-xl border border-[#e1e1dc] bg-white p-2 shadow-xl"><div className="flex items-center justify-between px-3 py-2"><p className="text-sm font-semibold">Notifications</p><span className="text-[11px] text-[#14a800]">Mark all read</span></div><div className="rounded-lg px-3 py-3 hover:bg-[#f7f7f4]"><div className="flex gap-3"><span className="mt-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-[#e8f5e5] text-[#14a800]"><FileText size={14} /></span><div><p className="text-xs font-medium">New upload from ABC Ltd</p><p className="mt-0.5 text-[11px] text-[#92928a]">Bank Statement · 18 minutes ago</p></div></div></div><div className="rounded-lg px-3 py-3 hover:bg-[#f7f7f4]"><div className="flex gap-3"><span className="mt-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-[#fff5dc] text-[#c18700]"><Clock3 size={14} /></span><div><p className="text-xs font-medium">3 requests are due this week</p><p className="mt-0.5 text-[11px] text-[#92928a]">Keep your portfolio on track</p></div></div></div></div>}
-        </header>
+  if (sessionLoading) return <main className="grid min-h-screen place-items-center bg-[#f7f7f5] text-sm text-[#62625d]">Checking your session…</main>
 
-        <main className="mx-auto max-w-[1440px] px-4 py-7 sm:px-7 lg:px-10">
-          <div className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p className="mb-1 text-xs font-medium text-[#85857d]">{isClient ? 'ABC Ltd · Client portal' : 'Tuesday, January 27, 2026'}</p><h1 className="text-[26px] font-semibold tracking-[-0.04em] text-[#202124]">{pageTitle}</h1><p className="mt-1 text-sm text-[#777770]">{pageSubtitle}</p></div><div className="flex gap-2"><button onClick={() => isClient ? setShowUpload(true) : setShowRequest(true)} className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#14a800] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#108e00]"><Plus size={16} />{isClient ? 'Upload documents' : 'New request'}</button><button className="rounded-lg border border-[#deded8] bg-white px-3 py-2.5 text-xs font-semibold text-[#5d5d57] hover:bg-[#fafaf8]" onClick={() => notify('Invite flow opened.')}>{isClient ? 'Message accountant' : 'Invite client'}</button></div></div>
+  if (!identity) return <LoginScreen onLogin={signIn} sessionError={sessionError}
+    onRetry={() => { setSessionLoading(true); setSessionRevision((value) => value + 1) }} />
 
-          {isClient ? <ClientPortalV2 view={view} documents={documents} requests={requests} tasks={tasks} onUpload={() => setShowUpload(true)} onSelect={setSelectedDocument} onNotify={notify} onComplete={completeTask} /> : view === 'overview' ? <FirmOverview documents={documents} requests={requests} tasks={tasks} onSelect={setSelectedDocument} onNavigate={setView} /> : view === 'documents' ? <DocumentsView documents={filteredDocuments} search={search} setSearch={setSearch} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onSelect={setSelectedDocument} onUpload={() => setShowUpload(true)} /> : view === 'requests' ? <RequestsView requests={requests} onCreate={() => setShowRequest(true)} onNotify={notify} /> : view === 'clients' ? <ClientsView onNotify={notify} onOpenPortal={() => setPortalMode('client')} /> : view === 'tasks' ? <TasksView tasks={tasks} onComplete={completeTask} /> : view === 'reports' ? <ReportsView /> : view === 'integrations' ? <IntegrationsView isClient={isClient} onNotify={notify} /> : <AdminView onNotify={notify} />}
-        </main>
+  const canManage = identity.platformAdmin || !!workspace?.roles.some((role) => role === 'client_admin_it' || role === 'firm_admin_it')
+  const canStore = isClient && !!workspace.roles.some((role) => role === 'client_owner' || role === 'client_admin_it')
+  const canUpload = !!data?.uploadEntities.length
+  const engagements = data?.navigation.engagements.filter((item) => item.can_review_documents && item.entities.length) ?? []
+  const documents = data?.documents.filter((doc) => !engagementId || doc.scope.endsWith('/' + engagementId)) ?? []
+  const requests = data?.requests ?? []
+  const showUpload = canUpload ? () => setDialog({ type: 'upload' }) : undefined
+  const showCreate = engagements.length ? () => setDialog({ type: 'create' }) : undefined
+  const selectedDoc = dialog?.type === 'document' ? data?.documents.find((doc) => doc.key === dialog.key) : undefined
+  const selectedRequest = dialog?.type === 'request' ? requests.find((request) => request.id === dialog.id) : undefined
+  const activeLabel = navigation.find((item) => item.id === view)
+  const title = view === 'admin' ? 'Admin settings' : view === 'overview' ? (workspace?.name ?? 'Workspace')
+    : (isClient ? activeLabel?.client : activeLabel?.firm) || 'Workspace'
+  const today = data?.work?.today ?? todayInNairobi()
+  const overdue = requests.filter((request) => !request.completed_at && !!request.due_on && request.due_on < today)
+  const activity = data?.documents.slice(0, 3) ?? []
+  const activityKey = JSON.stringify([overdue.map((item) => item.id), activity.map((item) => item.version_id)])
+  const initials = (workspace?.name ?? 'Ledgerly').split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase()
+  const close = () => setDialog(null)
+  const term = search.trim().toLowerCase()
+  const includesTerm = (...values: (string | null)[]) => !!term && values.some((value) => value?.toLowerCase().includes(term))
+  const foundDocs = dialog?.type === 'search' ? data?.documents.filter((doc) =>
+    includesTerm(doc.filename, doc.client, doc.entity_name, doc.category)) ?? [] : []
+  const foundRequests = dialog?.type === 'search' ? requests.filter((request) =>
+    includesTerm(request.title, request.client_name, request.entity_name, request.category)) : []
+  const foundClients = dialog?.type === 'search' ? data?.navigation.engagements.filter((item) =>
+    includesTerm(item.client_name, item.service_scope, ...item.entities.map((entity) => entity.name))) ?? [] : []
+
+  return <div className="min-h-screen bg-[#f7f7f5] text-[#202124]">
+    {mobile && <button className="fixed inset-0 z-30 bg-black/25 lg:hidden" aria-label="Close navigation overlay" onClick={() => setMobile(false)} />}
+    <aside className={`fixed inset-y-0 left-0 z-40 flex w-[244px] flex-col border-r border-[#e7e7e3] bg-white transition-transform lg:translate-x-0 ${mobile ? 'translate-x-0' : '-translate-x-full'}`}>
+      <div className="flex h-[72px] items-center justify-between border-b border-[#eeeeea] px-6">
+        <button className="flex items-center gap-2.5" onClick={() => navigate('overview')} aria-label="Go to Ledgerly home">
+          <span className="flex h-8 w-8 items-center justify-center rounded-md bg-[#14a800] text-sm font-bold text-white">L</span>
+          <span className="text-[17px] font-semibold tracking-[-0.03em]">ledgerly</span>
+        </button>
+        <button className="rounded-md p-1 text-[#7a7a74] lg:hidden" onClick={() => setMobile(false)} aria-label="Close navigation"><X size={18} /></button>
       </div>
+      <div className="border-b border-[#eeeeea] px-4 py-4">
+        <label className="flex items-center gap-2 rounded-lg border border-[#e5e5df] bg-[#fafaf8] px-3 py-2.5">
+          <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xs font-bold ${isClient ? 'bg-[#dceeff] text-[#236294]' : 'bg-[#e6f5e2] text-[#1f7a13]'}`}>{initials}</span>
+          <select aria-label="Switch workspace" className="min-w-0 flex-1 bg-transparent text-xs font-semibold" value={workspaceId}
+            onChange={(event) => switchWorkspace(event.target.value)}>
+            {!identity.workspaces.length && <option value="">No workspaces</option>}
+            {identity.workspaces.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+      </div>
+      <nav className="flex-1 overflow-y-auto px-3 py-5" aria-label="Primary navigation">
+        {workspace && <><p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-wider text-[#777770]">Workspace</p>
+          {navigation.filter((item) => (!isClient || item.client) && (item.id !== 'integrations' || canStore)).map(({ id, firm, client, icon: OriginalIcon }) => {
+            const Icon = OriginalIcon
+            const count = id === 'requests' ? requests.filter((request) => !request.completed_at).length
+              : id === 'documents' && !isClient ? documents.filter((doc) => doc.can_review).length : 0
+            return <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => navigate(id)}
+              className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium ${view === id ? 'bg-[#eaf6e7] text-[#168708]' : 'text-[#62625d] hover:bg-[#f5f5f1]'}`}>
+              <Icon size={17} strokeWidth={1.8} />{isClient ? client : firm}
+              {count > 0 && <span className="ml-auto rounded-full bg-[#f0f0eb] px-1.5 py-0.5 text-[10px] text-[#62625d]">{count}</span>}
+            </button>
+          })}
+        </>}
+        {(canManage || !workspace) && <p className="px-3 pb-2 pt-7 text-[10px] font-semibold uppercase tracking-wider text-[#777770]">Manage</p>}
+        {canManage && <button onClick={() => navigate('admin')} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium ${view === 'admin' ? 'bg-[#eaf6e7] text-[#168708]' : 'text-[#62625d] hover:bg-[#f5f5f1]'}`}>
+          <Settings2 size={17} /> Admin settings
+        </button>}
+        <button onClick={() => { setDialog({ type: 'help' }); setMobile(false) }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium text-[#62625d] hover:bg-[#f5f5f1]">
+          <CircleHelp size={17} /> Help center
+        </button>
+      </nav>
+      <div className="border-t border-[#eeeeea] p-4"><div className="flex items-center gap-3 text-xs">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#282828] font-semibold text-white">{identity.email.slice(0, 2).toUpperCase()}</div>
+        <div className="min-w-0"><p className="truncate font-semibold" title={identity.email}>{identity.email}</p>
+          <p className="truncate text-[11px] text-[#777770]">{workspace?.roles.map((role) => roleNames[role]).join(', ') || (identity.platformAdmin ? 'Platform administrator' : 'No workspace role')}</p></div>
+      </div></div>
+    </aside>
 
-      {selectedDocument && <DocumentDrawer document={selectedDocument} onClose={() => setSelectedDocument(null)} onApprove={() => handleApprove(selectedDocument)} onReject={() => handleReject(selectedDocument)} isClient={isClient} onNotify={notify} />}
-      {showUpload && <UploadModal onClose={() => setShowUpload(false)} onSubmit={submitUpload} />}
-      {showRequest && <RequestModal onClose={() => setShowRequest(false)} onSubmit={createRequest} />}
-      {toast && <div role="status" className="fixed bottom-5 right-5 z-[70] flex max-w-[360px] items-center gap-3 rounded-lg bg-[#282828] px-4 py-3 text-xs font-medium text-white shadow-2xl"><CheckCircle2 size={16} className="text-[#73d66b]" />{toast}</div>}
+    <div className="lg:pl-[244px]">
+      <header className="sticky top-0 z-20 flex h-[72px] items-center gap-4 border-b border-[#e7e7e3] bg-white/95 px-4 backdrop-blur sm:px-7">
+        <button className="rounded-md p-2 text-[#60605a] lg:hidden" onClick={() => setMobile(true)} aria-label="Open navigation"><Menu size={19} /></button>
+        {workspace && <form className="relative flex-1 sm:max-w-[360px]" onSubmit={(event) => { event.preventDefault(); if (term && data) setDialog({ type: 'search' }) }}>
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9b9b93]" size={17} />
+          <input aria-label="Search workspace" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search clients, documents, requests..."
+            className="h-10 w-full rounded-lg border border-[#e3e3de] bg-[#fafaf8] pl-10 pr-4 text-xs outline-none focus:border-[#8bcf7e]" />
+        </form>}
+        <div className="ml-auto flex items-center gap-2">
+          <button className="relative rounded-lg p-2 text-[#66665f] hover:bg-[#f4f4f0]" onClick={() => { setNotifications(!notifications); setProfile(false) }}
+            aria-label="Notifications" aria-expanded={notifications}>
+            <Bell size={18} />{(overdue.length > 0 || activity.length > 0) && notificationRead !== activityKey &&
+              <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#e35b45]" />}
+          </button>
+          <button className="hidden rounded-lg p-2 text-[#66665f] hover:bg-[#f4f4f0] sm:block" onClick={() => setDialog({ type: 'help' })} aria-label="Help"><CircleHelp size={18} /></button>
+          <div className="h-7 w-px bg-[#e9e9e4]" />
+          <button className="flex items-center gap-2" aria-label="Profile menu" aria-expanded={profile} onClick={() => { setProfile(!profile); setNotifications(false) }}>
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#282828] text-[10px] font-semibold text-white">{identity.email.slice(0, 2).toUpperCase()}</span>
+            <ChevronDown size={14} className="text-[#96968e]" />
+          </button>
+        </div>
+        {profile && <div className={panel + ' absolute right-4 top-[62px] z-30 w-60 space-y-3 p-4 shadow-xl'}>
+          <p className="break-all text-xs font-semibold">{identity.email}</p>
+          {isClient && <button className={secondary + ' mr-2'} onClick={() => { setProfile(false); setDialog({ type: 'company' }) }}>Company profile</button>}
+          <button className={secondary} onClick={() => void signOut()}>Sign out</button>
+        </div>}
+        {notifications && <div className={panel + ' absolute right-4 top-[62px] z-30 w-[min(320px,calc(100vw-2rem))] shadow-xl'}>
+          <Panel title="Notifications" action={<button className="text-xs font-semibold text-[#168708]" onClick={() => {
+              setNotificationRead(activityKey)
+              if (readKey) localStorage.setItem(readKey, activityKey)
+            }}>Mark all read</button>}>
+            {overdue.length > 0 && <button className="flex w-full items-center gap-2 px-4 py-3 text-left text-xs hover:bg-[#fafaf8]" onClick={() => navigate('requests')}>
+              <CalendarDays size={16} /> {overdue.length} overdue {overdue.length === 1 ? 'request' : 'requests'}
+            </button>}
+            {activity.map((doc) => <button key={doc.key} className="block w-full px-4 py-3 text-left text-xs hover:bg-[#fafaf8]"
+              onClick={() => { setNotifications(false); showDocument(doc) }}><span className="block truncate font-semibold">{doc.filename}</span>
+              <span className="text-[11px] text-[#777770]">{documentStatus(doc)} · {formatTime(doc.uploaded_at)}</span>
+            </button>)}
+            {!activity.length && !overdue.length && <Empty>All caught up.</Empty>}
+          </Panel>
+        </div>}
+      </header>
+
+      <main className="mx-auto max-w-[1440px] px-4 py-7 sm:px-7 lg:px-10">
+        <div className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div><p className="mb-1 text-xs font-medium text-[#777770]">{workspace ? workspace.name + ' · ' : ''}{formatDate(today)}</p>
+            <h1 className="text-[26px] font-semibold tracking-[-0.04em]">{title}</h1></div>
+          <div className="flex flex-wrap gap-2">
+            {showUpload && <button onClick={showUpload} className={primary}><Plus size={16} /> Upload documents</button>}
+            {showCreate && <button onClick={showCreate} className={primary}><Plus size={16} /> New request</button>}
+            {isClient && <button className={secondary} onClick={() => navigate('messages')}>Message accountant</button>}
+            {!isClient && canManage && view !== 'admin' && <button className={secondary} onClick={() => navigate('admin')}>Invite user</button>}
+          </div>
+        </div>
+        {view === 'admin' && canManage ? <AdminView key={workspaceId} workspace={workspace} email={identity.email} platform={identity.platformAdmin} onSaved={() => reload()} />
+          : !workspace ? <Panel title="Workspace access"><Empty>Your account has no active workspace membership.</Empty></Panel>
+            : !data ? <Panel title="Workspace">
+              {workspaceError ? <div className="space-y-3 p-5"><Feedback>{workspaceError}</Feedback><button className={secondary} onClick={() => reload()}>Retry</button></div>
+                : <Empty>Loading your workspace…</Empty>}
+            </Panel> : <>
+              {view === 'overview' && <Dashboard data={data} onNavigate={navigate} onSelect={showDocument} onTask={showTask} onUpload={showUpload} />}
+              {view === 'clients' && <ClientsView engagements={data.navigation.engagements} documents={data.documents} requests={requests}
+                onOpen={(id) => { setEngagementId(id); setSearch(''); navigate('documents') }} onCompany={(engagement) => setDialog({ type: 'company', engagement })} />}
+              {view === 'documents' && <div className="space-y-3">
+                {engagementId && <button className={secondary} onClick={() => setEngagementId('')}>Show all assigned clients</button>}
+                <DocumentsView key={workspaceId} documents={documents} isClient={isClient} onSelect={showDocument} onUpload={showUpload} search={search} onSearch={setSearch} />
+              </div>}
+              {view === 'requests' && <RequestsView key={workspaceId} requests={requests} today={today} onSelect={showRequest} onCreate={showCreate} />}
+              {view === 'tasks' && (data.work ? <TasksView key={workspaceId} workspace={workspaceId} summary={data.work} revision={revision} onTask={showTask} />
+                : <Panel title="Tasks & deadlines"><Empty>Your role has no operational work items.</Empty></Panel>)}
+              {view === 'reports' && <ReportsView documents={data.documents} requests={requests} />}
+              {view === 'messages' && <MessagesView key={workspaceId} workspace={workspace} engagements={data.navigation.engagements} requests={requests} documents={data.documents} today={today} onRequest={showRequest} onDocument={showDocument} />}
+              {view === 'integrations' && canStore && <IntegrationsView key={workspaceId} workspace={workspace} />}
+            </>}
+      </main>
     </div>
-  )
-}
 
-function FirmOverview({ documents, requests, tasks, onSelect, onNavigate }: { documents: DocumentRecord[]; requests: RequestRecord[]; tasks: TaskRecord[]; onSelect: (doc: DocumentRecord) => void; onNavigate: (view: View) => void }) {
-  const reviewCount = documents.filter((doc) => doc.status === 'Pending review').length
-  return <div className="space-y-7"><section className="grid grid-cols-2 gap-3 xl:grid-cols-4">{[{ label: 'Active clients', value: '24', detail: '+2 this month', icon: Building2, tone: 'green' }, { label: 'Awaiting review', value: String(reviewCount + 5), detail: '4 high priority', icon: Eye, tone: 'amber' }, { label: 'Missing documents', value: '38', detail: 'Across 11 clients', icon: FolderOpen, tone: 'blue' }, { label: 'Overdue requests', value: '7', detail: 'Needs attention', icon: AlertTriangle, tone: 'red' }].map(({ label, value, detail, icon: Icon, tone }) => <div key={label} className="rounded-xl border border-[#e5e5df] bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,.02)]"><div className="flex items-start justify-between"><p className="text-xs text-[#777770]">{label}</p><span className={`flex h-7 w-7 items-center justify-center rounded-lg ${tone === 'green' ? 'bg-[#e8f5e5] text-[#14a800]' : tone === 'amber' ? 'bg-[#fff5db] text-[#b17a00]' : tone === 'blue' ? 'bg-[#e8f0ff] text-[#4671c6]' : 'bg-[#fff0ed] text-[#d35c49]'}`}><Icon size={15} /></span></div><p className="mt-4 text-2xl font-semibold tracking-[-0.05em]">{value}</p><p className="mt-1 text-[11px] text-[#92928a]">{detail}</p></div>)}</section>
-    <div className="grid gap-6 xl:grid-cols-[1.55fr_1fr]"><section className="overflow-hidden rounded-xl border border-[#e5e5df] bg-white"><div className="flex items-center justify-between border-b border-[#eeeeea] px-5 py-4"><div><h2 className="text-sm font-semibold">Client health</h2><p className="mt-0.5 text-xs text-[#8a8a82]">A quick view of your portfolio</p></div><button onClick={() => onNavigate('clients')} className="text-xs font-semibold text-[#14a800]">View all clients <ArrowUpRight className="inline" size={13} /></button></div><div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left"><thead><tr className="border-b border-[#eeeeea] text-[10px] uppercase tracking-[0.1em] text-[#a0a098]"><th className="px-5 py-3 font-semibold">Client</th><th className="px-3 py-3 font-semibold">Completion</th><th className="px-3 py-3 font-semibold">Next action</th><th className="px-5 py-3 font-semibold">Status</th></tr></thead><tbody>{clientRows.map((client) => <tr key={client.name} className="border-b border-[#f1f1ed] last:border-0"><td className="px-5 py-4"><div className="flex items-center gap-3"><span className={`flex h-8 w-8 items-center justify-center rounded-lg text-[10px] font-bold ${client.color === 'lime' ? 'bg-[#e7f5df] text-[#2b7c24]' : client.color === 'purple' ? 'bg-[#eee8ff] text-[#7656bc]' : client.color === 'blue' ? 'bg-[#e5effc] text-[#4674aa]' : 'bg-[#fff0dd] text-[#b27631]'}`}>{client.initials}</span><div><p className="text-xs font-semibold">{client.name}</p><p className="text-[11px] text-[#96968e]">{client.industry}</p></div></div></td><td className="px-3 py-4"><div className="flex items-center gap-2"><div className="h-1.5 w-20 overflow-hidden rounded-full bg-[#eeeeea]"><div className="h-full rounded-full bg-[#45b83b]" style={{ width: `${client.completion}%` }} /></div><span className="text-[11px] font-medium">{client.completion}%</span></div></td><td className="px-3 py-4 text-[11px] text-[#6f6f68]">{client.next}</td><td className="px-5 py-4"><StatusBadge label={client.status} /></td></tr>)}</tbody></table></div></section><section className="rounded-xl border border-[#e5e5df] bg-white"><div className="flex items-center justify-between border-b border-[#eeeeea] px-5 py-4"><div><h2 className="text-sm font-semibold">Document activity</h2><p className="mt-0.5 text-xs text-[#8a8a82]">Review queue · {reviewCount} awaiting you</p></div><button onClick={() => onNavigate('documents')} className="rounded-md p-1.5 text-[#8c8c84] hover:bg-[#f5f5f1]"><MoreHorizontal size={18} /></button></div><div className="divide-y divide-[#f1f1ed]">{documents.slice(0, 4).map((doc) => <button key={doc.id} onClick={() => onSelect(doc)} className="flex w-full items-center gap-3 px-5 py-4 text-left hover:bg-[#fafaf8]"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#f1f5ef] text-[#669e60]"><FileText size={15} /></span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium">{doc.name}</span><span className="mt-1 block text-[11px] text-[#92928a]">{doc.client} · {doc.date}</span></span><StatusBadge label={doc.status} /></button>)}</div></section></div>
-    <div className="grid gap-6 xl:grid-cols-[1fr_1fr_1fr]"><section className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-start justify-between"><div><h2 className="text-sm font-semibold">Portfolio completion</h2><p className="mt-0.5 text-xs text-[#8a8a82]">Documents processed this month</p></div><span className="rounded-md bg-[#eaf6e7] px-2 py-1 text-[11px] font-semibold text-[#168708]">+12.4%</span></div><div className="mt-5 flex items-center gap-5"><div className="relative h-28 w-28 rounded-full" style={{ background: 'conic-gradient(#14a800 0 78%, #e7eee4 78% 100%)' }}><div className="absolute inset-[10px] flex items-center justify-center rounded-full bg-white"><div className="text-center"><p className="text-2xl font-semibold tracking-[-0.06em]">78%</p><p className="text-[10px] text-[#999991]">complete</p></div></div></div><div className="space-y-2 text-[11px] text-[#777770]"><div className="flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-[#14a800]" />Approved <strong className="ml-auto text-[#252525]">312</strong></div><div className="flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-[#f0b73d]" />In review <strong className="ml-auto text-[#252525]">24</strong></div><div className="flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-[#e5e5df]" />Missing <strong className="ml-auto text-[#252525]">38</strong></div></div></div></section><section className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-start justify-between"><div><h2 className="text-sm font-semibold">Upcoming deadlines</h2><p className="mt-0.5 text-xs text-[#8a8a82]">Next 7 days</p></div><CalendarDays size={18} className="text-[#96968e]" /></div><div className="mt-4 space-y-3">{requests.slice(0, 3).map((request) => <div key={request.id} className="flex items-center gap-3"><span className={`h-2 w-2 rounded-full ${request.status === 'Overdue' ? 'bg-[#e35b45]' : 'bg-[#f0b73d]'}`} /><div className="min-w-0 flex-1"><p className="truncate text-xs font-medium">{request.title}</p><p className="text-[11px] text-[#93938b]">{request.client}</p></div><span className="text-[11px] text-[#777770]">{request.due.replace(', 2026', '')}</span></div>)}</div></section><section className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-start justify-between"><div><h2 className="text-sm font-semibold">Recent activity</h2><p className="mt-0.5 text-xs text-[#8a8a82]">Across your workspace</p></div><History size={17} className="text-[#96968e]" /></div><div className="mt-4 space-y-3 text-[11px]"><div className="flex gap-3"><span className="mt-1 h-2 w-2 rounded-full bg-[#14a800]" /><p><strong>ABC Ltd</strong> uploaded 3 documents <span className="block text-[#9a9a92]">18 minutes ago</span></p></div><div className="flex gap-3"><span className="mt-1 h-2 w-2 rounded-full bg-[#6d92d2]" /><p><strong>Marcus</strong> approved payroll summary <span className="block text-[#9a9a92]">1 hour ago</span></p></div><div className="flex gap-3"><span className="mt-1 h-2 w-2 rounded-full bg-[#f0b73d]" /><p><strong>Lumen Works</strong> has an overdue request <span className="block text-[#9a9a92]">3 hours ago</span></p></div></div></section></div>
+    {selectedDoc && <DocumentDrawer key={selectedDoc.key} doc={selectedDoc} onClose={close} onSaved={() => reload('Document updated.')}
+      canReplace={isClient && !!data?.uploadEntities.some((entity) => entity.id === selectedDoc.entity_id)}
+      onReplace={() => setDialog({ type: 'upload', replacement: selectedDoc })} />}
+    {selectedRequest && <RequestDrawer key={selectedRequest.id} request={selectedRequest} isClient={isClient} onClose={close}
+      canUpload={isClient && !!data?.uploadEntities.some((entity) => entity.id === selectedRequest.entity_id)}
+      onUpload={() => setDialog({ type: 'upload', request: selectedRequest })} onSaved={() => reload('Request updated.')}
+      onDocument={(id) => {
+        const doc = data?.documents.find((document) => document.document_id === id && document.scope === selectedRequest.scope)
+        if (doc) showDocument(doc)
+        else setToast('This attachment is unavailable in the current document view.')
+      }} />}
+    {dialog?.type === 'upload' && data && <UploadModal workspace={workspaceId} entities={data.uploadEntities} request={dialog.request}
+      replacement={dialog.replacement} publishableKey={identity.publishableKey} onClose={close} onSaved={() => reload('Upload submitted for scanning.')} />}
+    {dialog?.type === 'create' && data && <RequestModal workspace={workspaceId} engagements={engagements} onClose={close} onSaved={() => reload('Document request created.')} />}
+    {dialog?.type === 'search' && <Surface title="Search results" eyebrow="Workspace" onClose={close}>
+      <p className="break-words text-xs text-[#777770]">{search.trim()}</p>
+      {!foundDocs.length && !foundRequests.length && !foundClients.length && <Empty>No matching records in this workspace.</Empty>}
+      {foundDocs.length > 0 && <section className="space-y-2"><h3 className="text-xs font-semibold">Documents</h3>
+        {foundDocs.slice(0, 10).map((doc) => <button className={secondary + ' w-full justify-start break-all text-left'} key={doc.key}
+          onClick={() => showDocument(doc)}>{doc.filename} · {doc.client}</button>)}</section>}
+      {foundRequests.length > 0 && <section className="space-y-2"><h3 className="text-xs font-semibold">Requests</h3>
+        {foundRequests.slice(0, 10).map((request) => <button className={secondary + ' w-full justify-start break-all text-left'} key={request.id}
+          onClick={() => showRequest(request)}>{request.title} · {request.client_name}</button>)}</section>}
+      {foundClients.length > 0 && <section className="space-y-2"><h3 className="text-xs font-semibold">Clients</h3>
+        {foundClients.slice(0, 10).map((client) => <button className={secondary + ' w-full justify-start text-left'} key={client.id}
+          onClick={() => setDialog({ type: 'company', engagement: client.id })}>{client.client_name} · {client.service_scope}</button>)}</section>}
+    </Surface>}
+    {dialog?.type === 'help' && <Surface title="Help center" eyebrow="Workspace" onClose={close}>
+      <dl className="space-y-3 text-xs"><div><dt className="font-semibold">Documents</dt><dd>Open a document for its review status, timeline, and available downloads.</dd></div>
+        <div><dt className="font-semibold">Requests</dt><dd>Open a request to reply, attach a file, or review a client response.</dd></div>
+        <div><dt className="font-semibold">Workspace access</dt><dd>Ask your workspace administrator to review your membership and entity assignments.</dd></div></dl>
+    </Surface>}
+    {dialog?.type === 'company' && <CompanyDrawer workspace={workspaceId} engagement={dialog.engagement} onClose={close} />}
+    {dialog?.type === 'task' && <TaskDrawer item={dialog.item} workspace={workspaceId} onClose={close} onSaved={() => reload('Task updated.')} />}
+    {toast && <div role="status" className="fixed bottom-5 right-5 z-50 max-w-[360px] rounded-lg bg-[#282828] px-4 py-3 text-xs text-white shadow-xl">{toast}</div>}
   </div>
 }
 
-function DocumentsView({ documents, search, setSearch, statusFilter, setStatusFilter, onSelect, onUpload }: { documents: DocumentRecord[]; search: string; setSearch: (value: string) => void; statusFilter: string; setStatusFilter: (value: string) => void; onSelect: (doc: DocumentRecord) => void; onUpload: () => void }) {
-  return <div className="space-y-5"><div className="flex flex-col gap-3 rounded-xl border border-[#e5e5df] bg-white p-4 sm:flex-row"><div className="relative flex-1"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9b9b93]" size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search documents, clients, categories..." className="h-10 w-full rounded-lg border border-[#e3e3de] bg-[#fafaf8] pl-9 pr-3 text-xs outline-none focus:border-[#8bcf7e]" /></div><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="h-10 rounded-lg border border-[#e3e3de] bg-white px-3 text-xs outline-none"><option>All statuses</option><option>Approved</option><option>Pending review</option><option>Rejected</option><option>Missing</option></select><button className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[#e3e3de] px-3 text-xs font-semibold text-[#5e5e58]"><SlidersHorizontal size={15} /> More filters</button><button onClick={onUpload} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#14a800] px-4 text-xs font-semibold text-white"><UploadCloud size={15} /> Upload</button></div><div className="overflow-hidden rounded-xl border border-[#e5e5df] bg-white"><div className="flex items-center justify-between border-b border-[#eeeeea] px-5 py-4"><div><h2 className="text-sm font-semibold">All documents</h2><p className="mt-0.5 text-xs text-[#8a8a82]">{documents.length} records · Metadata is stored with each version</p></div><button className="inline-flex items-center gap-2 text-xs font-semibold text-[#66665f]"><Download size={14} /> Export</button></div><div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left"><thead><tr className="border-b border-[#eeeeea] text-[10px] uppercase tracking-[0.1em] text-[#a0a098]"><th className="px-5 py-3 font-semibold">Document</th><th className="px-3 py-3 font-semibold">Client</th><th className="px-3 py-3 font-semibold">Category / period</th><th className="px-3 py-3 font-semibold">Uploaded</th><th className="px-3 py-3 font-semibold">Status</th><th className="px-5 py-3"></th></tr></thead><tbody>{documents.map((doc) => <tr key={doc.id} className="border-b border-[#f1f1ed] last:border-0 hover:bg-[#fcfcfa]"><td className="px-5 py-4"><button onClick={() => onSelect(doc)} className="flex items-center gap-3 text-left"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#f1f5ef] text-[#669e60]"><FileText size={15} /></span><span><span className="block max-w-[240px] truncate text-xs font-semibold text-[#333330]">{doc.name}</span><span className="mt-1 block text-[11px] text-[#9a9a92]">{doc.id} · v{doc.version} · {doc.size}</span></span></button></td><td className="px-3 py-4 text-xs text-[#65655e]">{doc.client}</td><td className="px-3 py-4"><p className="text-xs text-[#55554f]">{doc.category}</p><p className="mt-1 text-[11px] text-[#9a9a92]">{doc.period}</p></td><td className="px-3 py-4 text-[11px] text-[#777770]">{doc.date}</td><td className="px-3 py-4"><StatusBadge label={doc.status} /></td><td className="px-5 py-4 text-right"><button onClick={() => onSelect(doc)} className="rounded-md p-1.5 text-[#94948c] hover:bg-[#f0f0eb]" aria-label={`Open ${doc.name}`}><MoreHorizontal size={17} /></button></td></tr>)}</tbody></table></div>{documents.length === 0 && <div className="px-5 py-16 text-center text-sm text-[#8d8d85]">No documents match these filters.</div>}</div></div>
-}
+function LoginScreen({ onLogin, sessionError, onRetry }: {
+  onLogin: (email: string, password: string, remember: boolean, kind: 'firm' | 'client') => Promise<void>
+  sessionError: string; onRetry: () => void
+}) {
+  const [kind, setKind] = useState<'firm' | 'client'>('firm')
+  const [email, setEmail] = useState('')
+  const [step, setStep] = useState<'login' | 'email' | 'code' | 'password'>('login')
+  const [invite, setInvite] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
 
-function RequestsView({ requests, onCreate, onNotify }: { requests: RequestRecord[]; onCreate: () => void; onNotify: (message: string) => void }) { return <div className="space-y-5"><div className="flex flex-wrap gap-2"><button onClick={onCreate} className="inline-flex items-center gap-2 rounded-lg bg-[#14a800] px-4 py-2.5 text-xs font-semibold text-white"><Plus size={15} /> Create request</button><button onClick={() => onNotify('Recurring request templates opened.')} className="inline-flex items-center gap-2 rounded-lg border border-[#deded8] bg-white px-4 py-2.5 text-xs font-semibold text-[#5d5d57]"><RefreshCw size={14} /> Recurring templates</button></div><div className="grid gap-4 md:grid-cols-3"><MiniStat label="Open requests" value="18" detail="Across 9 clients" icon={ClipboardListIcon} /><MiniStat label="Due this week" value="7" detail="3 high priority" icon={Clock3} /><MiniStat label="Completion rate" value="86%" detail="+4.2% vs last month" icon={CheckCircle2} /></div><div className="overflow-hidden rounded-xl border border-[#e5e5df] bg-white"><div className="flex items-center justify-between border-b border-[#eeeeea] px-5 py-4"><div><h2 className="text-sm font-semibold">Document requests</h2><p className="mt-0.5 text-xs text-[#8a8a82]">Create clear, trackable asks for every client</p></div><button className="inline-flex items-center gap-2 text-xs text-[#777770]"><Filter size={14} /> Filter</button></div><div className="divide-y divide-[#f1f1ed]">{requests.map((request) => <div key={request.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#f1f5ef] text-[#669e60]"><FileText size={16} /></span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="text-xs font-semibold">{request.title}</p>{request.recurring && <span className="rounded bg-[#f1f5ef] px-1.5 py-0.5 text-[10px] text-[#55924c]">{request.recurring}</span>}</div><p className="mt-1 text-[11px] text-[#92928a]">{request.client} · {request.category} · Due {request.due}</p></div><PriorityBadge label={request.priority} /><StatusBadge label={request.status} /></div>)}</div></div></div> }
+  useEffect(() => {
+    const mode = new URLSearchParams(window.location.search).get('mode')
+    if (mode === 'invite' || mode === 'recovery') {
+      setInvite(mode === 'invite')
+      setStep('code')
+    }
+  }, [])
 
-function ClientsView({ onNotify, onOpenPortal }: { onNotify: (message: string) => void; onOpenPortal: () => void }) { return <div className="space-y-5"><section className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start"><div><p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#14a800]">Business profile workspace</p><h2 className="mt-1 text-base font-semibold">ABC Ltd · client details</h2><p className="mt-1 text-xs text-[#85857d]">Keep legal, tax, service, and storage details ready for every engagement.</p></div><button onClick={() => onNotify('Business details editor opened.')} className="rounded-lg border border-[#deded8] px-3 py-2 text-xs font-semibold text-[#5d5d57]">Edit details</button></div><div className="mt-5 grid gap-3 sm:grid-cols-4"><div><p className="text-[10px] uppercase tracking-[0.1em] text-[#a0a098]">Legal name</p><p className="mt-1 text-xs font-semibold">ABC Ltd</p></div><div><p className="text-[10px] uppercase tracking-[0.1em] text-[#a0a098]">Industry</p><p className="mt-1 text-xs font-semibold">Retail & ecommerce</p></div><div><p className="text-[10px] uppercase tracking-[0.1em] text-[#a0a098]">Tax obligations</p><p className="mt-1 text-xs font-semibold">VAT · PAYE · Corporation tax</p></div><div><p className="text-[10px] uppercase tracking-[0.1em] text-[#a0a098]">Accounting package</p><p className="mt-1 text-xs font-semibold">QuickBooks Online</p></div></div></section><div className="grid gap-4 md:grid-cols-3"><MiniStat label="Total clients" value="28" detail="24 active · 4 archived" icon={Users} /><MiniStat label="At risk" value="5" detail="Need follow-up" icon={AlertTriangle} /><MiniStat label="Average health" value="84%" detail="Across all clients" icon={ShieldCheck} /></div><div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{clientRows.map((client) => <div key={client.name} className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-start justify-between"><div className="flex items-center gap-3"><span className={`flex h-10 w-10 items-center justify-center rounded-lg text-xs font-bold ${client.color === 'lime' ? 'bg-[#e7f5df] text-[#2b7c24]' : client.color === 'purple' ? 'bg-[#eee8ff] text-[#7656bc]' : client.color === 'blue' ? 'bg-[#e5effc] text-[#4674aa]' : 'bg-[#fff0dd] text-[#b27631]'}`}>{client.initials}</span><div><h2 className="text-sm font-semibold">{client.name}</h2><p className="text-[11px] text-[#92928a]">{client.industry}</p></div></div><button className="text-[#999990]" aria-label="Client menu"><MoreHorizontal size={17} /></button></div><div className="mt-5 flex items-center justify-between text-xs"><span className="text-[#777770]">Document completion</span><span className="font-semibold">{client.completion}%</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#eeeeea]"><div className="h-full rounded-full bg-[#45b83b]" style={{ width: `${client.completion}%` }} /></div><div className="mt-5 flex items-center justify-between border-t border-[#f0f0eb] pt-4"><span className="text-[11px] text-[#87877f]">{client.accountant}</span><button onClick={() => { onOpenPortal(); onNotify(`Opened ${client.name} client portal.`) }} className="text-[11px] font-semibold text-[#14a800]">Open portal <ArrowUpRight className="inline" size={12} /></button></div></div>)}</div></div> }
-
-function TasksView({ tasks, onComplete }: { tasks: TaskRecord[]; onComplete: (id: string) => void }) { return <div className="space-y-5"><div className="grid gap-4 md:grid-cols-4">{['Upcoming', 'Due today', 'Overdue', 'Completed'].map((status) => <div key={status} className="rounded-xl border border-[#e5e5df] bg-white p-4"><p className="text-xs text-[#777770]">{status}</p><p className="mt-3 text-2xl font-semibold">{tasks.filter((task) => task.status === status).length || (status === 'Upcoming' ? '12' : status === 'Due today' ? '3' : status === 'Overdue' ? '7' : '48')}</p></div>)}</div><div className="grid gap-5 xl:grid-cols-[1.3fr_1fr]"><section className="rounded-xl border border-[#e5e5df] bg-white"><div className="border-b border-[#eeeeea] px-5 py-4"><h2 className="text-sm font-semibold">Task list</h2><p className="mt-1 text-xs text-[#8a8a82]">Stay on top of client deadlines</p></div><div className="divide-y divide-[#f1f1ed]">{tasks.map((task) => <div key={task.id} className="flex items-center gap-3 px-5 py-4"><button disabled={task.status === 'Completed'} onClick={() => onComplete(task.id)} className={`flex h-5 w-5 items-center justify-center rounded border ${task.status === 'Completed' ? 'border-[#14a800] bg-[#14a800] text-white' : 'border-[#c9c9c2] text-transparent hover:border-[#14a800]'}`} aria-label={`Complete ${task.title}`}><CheckCircle2 size={13} /></button><div className="min-w-0 flex-1"><p className={`text-xs font-medium ${task.status === 'Completed' ? 'text-[#9a9a92] line-through' : ''}`}>{task.title}</p><p className="mt-1 text-[11px] text-[#92928a]">{task.client} · {task.due}</p></div><PriorityBadge label={task.priority} /><StatusBadge label={task.status} /></div>)}</div></section><section className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-center justify-between"><div><h2 className="text-sm font-semibold">January 2026</h2><p className="mt-1 text-xs text-[#8a8a82]">Deadline calendar</p></div><CalendarDays size={18} className="text-[#888880]" /></div><div className="mt-5 grid grid-cols-7 gap-1 text-center text-[10px] text-[#a0a098]">{['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, index) => <span key={`${day}-${index}`} className="py-1">{day}</span>)}{Array.from({ length: 31 }, (_, index) => <span key={index} className={`flex h-7 items-center justify-center rounded-md ${[5, 10, 12, 15, 21, 27].includes(index + 1) ? 'bg-[#eaf6e7] font-semibold text-[#168708]' : index + 1 === 27 ? 'bg-[#14a800] text-white' : 'text-[#65655e]'}`}>{index + 1}</span>)}</div><div className="mt-5 flex flex-wrap gap-3 text-[10px] text-[#777770]"><span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full bg-[#14a800]" />Your deadlines</span><span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full bg-[#f0b73d]" />Client due dates</span></div></section></div></div> }
-
-function ReportsView() { return <div className="space-y-5"><div className="grid gap-4 md:grid-cols-3"><MiniStat label="Documents processed" value="436" detail="This month" icon={Files} /><MiniStat label="Average response time" value="1.8d" detail="-0.4d vs last month" icon={Clock3} /><MiniStat label="Rejection rate" value="6.4%" detail="Within target range" icon={BarChart3} /></div><div className="grid gap-5 xl:grid-cols-2"><section className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-start justify-between"><div><h2 className="text-sm font-semibold">Document completion rate</h2><p className="mt-1 text-xs text-[#8a8a82]">Firm-wide trend · last 6 months</p></div><button className="inline-flex items-center gap-1.5 rounded-md border border-[#e3e3de] px-2.5 py-1.5 text-[11px] font-medium"><Download size={13} /> Export</button></div><div className="mt-7 flex h-44 items-end gap-4 border-b border-l border-[#ededE8] px-3 pb-0 pt-4">{[42, 55, 51, 68, 74, 81].map((height, index) => <div key={index} className="flex flex-1 flex-col items-center gap-2"><div className="w-full max-w-10 rounded-t-md bg-[#76c96c]" style={{ height: `${height}%` }} /><span className="text-[10px] text-[#a0a098]">{['Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan'][index]}</span></div>)}</div></section><section className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-start justify-between"><div><h2 className="text-sm font-semibold">Most requested documents</h2><p className="mt-1 text-xs text-[#8a8a82]">Across active client work</p></div><BarChart3 size={18} className="text-[#888880]" /></div><div className="mt-6 space-y-4">{[['Bank statements', '84%', '68 requests'], ['Sales invoices', '71%', '57 requests'], ['Expense receipts', '58%', '45 requests'], ['Payroll reports', '46%', '32 requests']].map(([name, value, detail]) => <div key={name}><div className="mb-1.5 flex justify-between text-xs"><span className="font-medium">{name}</span><span className="text-[#8f8f87]">{detail}</span></div><div className="h-2 rounded-full bg-[#eeeeea]"><div className="h-full rounded-full bg-[#4caf43]" style={{ width: value }} /></div></div>)}</div></section></div></div> }
-
-function AdminView({ onNotify }: { onNotify: (message: string) => void }) { return <div className="space-y-5"><div className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-start gap-4"><span className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#eaf6e7] text-[#14a800]"><Settings2 size={19} /></span><div><h2 className="text-sm font-semibold">Workspace configuration</h2><p className="mt-1 text-xs leading-5 text-[#85857d]">Configure the rules that keep your client document workflows consistent.</p></div></div></div><div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{[{ title: 'Document categories', detail: '18 categories configured', icon: FolderOpen, items: ['Bank Statements', 'Payroll', 'VAT', 'Contracts'] }, { title: 'Workflow & statuses', detail: 'Default review workflow active', icon: RefreshCw, items: ['Requested → Submitted', 'Under review', 'Approved / Rejected'] }, { title: 'Storage connections', detail: 'Adapter-ready · no provider connected', icon: Cloud, items: ['Google Drive', 'OneDrive', 'SharePoint', 'Amazon S3'] }, { title: 'Team & permissions', detail: '5 roles · 18 team members', icon: Users, items: ['Super admin', 'Accountant', 'Reviewer', 'Client admin'] }, { title: 'Notifications', detail: 'In-app notifications enabled', icon: Bell, items: ['New request', 'Approved document', 'Upcoming deadline'] }, { title: 'Audit & retention', detail: '7-year retention policy', icon: ShieldCheck, items: ['Immutable audit trail', 'Download logging', 'Version history'] }].map(({ title, detail, icon: Icon, items }) => <div key={title} className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-center gap-3"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#f2f5ef] text-[#638d5e]"><Icon size={16} /></span><div><h2 className="text-xs font-semibold">{title}</h2><p className="mt-1 text-[11px] text-[#92928a]">{detail}</p></div></div><div className="mt-4 space-y-2">{items.map((item) => <div key={item} className="flex items-center gap-2 text-[11px] text-[#6f6f68]"><CheckCircle2 size={13} className="text-[#65b45b]" />{item}</div>)}</div><button onClick={() => onNotify(`${title} settings opened.`)} className="mt-5 text-[11px] font-semibold text-[#14a800]">Configure <ArrowUpRight className="inline" size={12} /></button></div>)}</div></div> }
-
-function ClientPortal({ documents, onUpload, onSelect, onNotify }: { documents: DocumentRecord[]; onUpload: () => void; onSelect: (doc: DocumentRecord) => void; onNotify: (message: string) => void }) { const clientDocs = documents.filter((doc) => doc.client === 'ABC Ltd'); return <div className="space-y-6"><div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">{[['Required', '42'], ['Submitted', '31'], ['Approved', '24'], ['Pending review', '5'], ['Rejected', '2'], ['Missing', '11']].map(([label, value], index) => <div key={label} className="rounded-xl border border-[#e5e5df] bg-white p-4"><p className="text-[11px] text-[#85857d]">{label}</p><p className={`mt-3 text-2xl font-semibold tracking-[-0.05em] ${index === 5 ? 'text-[#d35c49]' : index === 2 ? 'text-[#168708]' : ''}`}>{value}</p></div>)}</div><div className="grid gap-6 xl:grid-cols-[1.35fr_1fr]"><section className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-start justify-between"><div><p className="text-xs font-medium text-[#14a800]">January 2026 checklist</p><h2 className="mt-1 text-lg font-semibold tracking-[-0.03em]">Your documents at a glance</h2><p className="mt-1 text-xs text-[#85857d]">31 of 42 required documents submitted</p></div><div className="text-right"><p className="text-2xl font-semibold text-[#14a800]">74%</p><p className="text-[10px] text-[#85857d]">complete</p></div></div><div className="mt-4 h-2 overflow-hidden rounded-full bg-[#e8eee6]"><div className="h-full w-[74%] rounded-full bg-[#14a800]" /></div><div className="mt-6 grid gap-3 sm:grid-cols-2">{checklist.map(([name, status, period]) => <button key={name} onClick={() => { const doc = clientDocs.find((item) => item.category === name); if (doc) onSelect(doc); else onNotify(`${name} is still missing.`) }} className="flex items-center gap-3 rounded-lg border border-[#eeeeea] p-3 text-left hover:bg-[#fafaf8]"><span className={`flex h-7 w-7 items-center justify-center rounded-full ${status === 'Approved' ? 'bg-[#e8f5e5] text-[#14a800]' : status === 'Pending review' ? 'bg-[#fff5db] text-[#bc8300]' : status === 'Rejected' ? 'bg-[#fff0ed] text-[#d35c49]' : 'bg-[#f1f1ed] text-[#9a9a92]'}`}>{status === 'Approved' ? <CheckCircle2 size={15} /> : status === 'Pending review' ? <Clock3 size={15} /> : status === 'Rejected' ? <XCircle size={15} /> : <AlertTriangle size={15} />}</span><span className="min-w-0 flex-1"><span className="block text-xs font-medium">{name}</span><span className="mt-0.5 block text-[10px] text-[#999991]">{period} · {status}</span></span><ArrowUpRight size={14} className="text-[#b0b0a8]" /></button>)}</div></section><section className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-center justify-between"><div><h2 className="text-sm font-semibold">Needs your attention</h2><p className="mt-1 text-xs text-[#85857d]">2 requests require action</p></div><AlertTriangle className="text-[#d39322]" size={18} /></div><div className="mt-5 space-y-3"><div className="rounded-lg border border-[#f2dca4] bg-[#fffaf0] p-3"><p className="text-xs font-semibold">Expense receipts need changes</p><p className="mt-1 text-[11px] leading-5 text-[#87765a]">Please upload the complete set. Pages 3–5 were missing.</p><button onClick={onUpload} className="mt-3 text-[11px] font-semibold text-[#a87900]">Resubmit documents <ArrowUpRight className="inline" size={12} /></button></div><div className="rounded-lg border border-[#e5e5df] p-3"><p className="text-xs font-semibold">VAT report — due Feb 5</p><p className="mt-1 text-[11px] leading-5 text-[#85857d]">Upload your Q4 VAT report and supporting documents.</p><button onClick={onUpload} className="mt-3 text-[11px] font-semibold text-[#14a800]">Upload now <ArrowUpRight className="inline" size={12} /></button></div></div></section></div><div className="grid gap-6 xl:grid-cols-[1fr_1fr]"><section className="rounded-xl border border-[#e5e5df] bg-white"><div className="flex items-center justify-between border-b border-[#eeeeea] px-5 py-4"><div><h2 className="text-sm font-semibold">Recent documents</h2><p className="mt-1 text-xs text-[#85857d]">Your latest submissions</p></div><button onClick={onUpload} className="text-xs font-semibold text-[#14a800]">Upload more <Plus className="inline" size={13} /></button></div><div className="divide-y divide-[#f1f1ed]">{clientDocs.slice(0, 4).map((doc) => <button onClick={() => onSelect(doc)} key={doc.id} className="flex w-full items-center gap-3 px-5 py-4 text-left hover:bg-[#fafaf8]"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#f1f5ef] text-[#669e60]"><FileText size={15} /></span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium">{doc.name}</span><span className="mt-1 block text-[11px] text-[#92928a]">Uploaded {doc.date} · v{doc.version}</span></span><StatusBadge label={doc.status} /></button>)}</div></section><section className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-center justify-between"><div><h2 className="text-sm font-semibold">Your accountant</h2><p className="mt-1 text-xs text-[#85857d]">Sophie Turner · Northstar Accounting</p></div><div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#282828] text-[10px] font-semibold text-white">ST</div></div><div className="mt-5 rounded-lg bg-[#f7f7f4] p-3"><p className="text-xs leading-5 text-[#62625d]">“Hi Alex, I’ve reviewed your January uploads. The bank statement looks good — I’ll finish the remaining review this afternoon.”</p><p className="mt-2 text-[10px] text-[#a0a098]">Sophie · 18 minutes ago</p></div><button onClick={() => onNotify('Message composer opened.')} className="mt-4 inline-flex items-center gap-2 text-xs font-semibold text-[#14a800]"><MessageSquare size={14} /> Message Sophie</button></section></div></div> }
-
-function ClientPortalV2({ view, documents, requests, tasks, onUpload, onSelect, onNotify, onComplete }: { view: View; documents: DocumentRecord[]; requests: RequestRecord[]; tasks: TaskRecord[]; onUpload: () => void; onSelect: (doc: DocumentRecord) => void; onNotify: (message: string) => void; onComplete: (id: string) => void }) {
-  const clientDocs = documents.filter((doc) => doc.client === 'ABC Ltd')
-  if (view === 'documents') return <ClientDocuments documents={clientDocs} onUpload={onUpload} onSelect={onSelect} onNotify={onNotify} />
-  if (view === 'requests') return <ClientRequests requests={requests.filter((request) => request.client === 'ABC Ltd')} onUpload={onUpload} onNotify={onNotify} />
-  if (view === 'tasks') return <ClientTasks tasks={tasks.filter((task) => task.client === 'ABC Ltd')} onComplete={onComplete} onNotify={onNotify} />
-  if (view === 'reports') return <ClientMessages onNotify={onNotify} />
-  return <ClientOverview documents={clientDocs} onUpload={onUpload} onSelect={onSelect} onNotify={onNotify} />
-}
-
-function ClientOverview({ documents, onUpload, onSelect, onNotify }: { documents: DocumentRecord[]; onUpload: () => void; onSelect: (doc: DocumentRecord) => void; onNotify: (message: string) => void }) {
-  return <div className="space-y-6"><div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">{[['Required', '42'], ['Submitted', '31'], ['Approved', '24'], ['Pending review', '5'], ['Rejected', '2'], ['Missing', '11']].map(([label, value], index) => <div key={label} className="rounded-xl border border-[#e5e5df] bg-white p-4"><p className="text-[11px] text-[#85857d]">{label}</p><p className={`mt-3 text-2xl font-semibold tracking-[-0.05em] ${index === 5 ? 'text-[#d35c49]' : index === 2 ? 'text-[#168708]' : ''}`}>{value}</p></div>)}</div><div className="grid gap-6 xl:grid-cols-[1.35fr_1fr]"><section className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-start justify-between"><div><p className="text-xs font-medium text-[#14a800]">January 2026 checklist</p><h2 className="mt-1 text-lg font-semibold tracking-[-0.03em]">Your documents at a glance</h2><p className="mt-1 text-xs text-[#85857d]">31 of 42 required documents submitted</p></div><div className="text-right"><p className="text-2xl font-semibold text-[#14a800]">74%</p><p className="text-[10px] text-[#85857d]">complete</p></div></div><div className="mt-4 h-2 overflow-hidden rounded-full bg-[#e8eee6]"><div className="h-full w-[74%] rounded-full bg-[#14a800]" /></div><div className="mt-6 grid gap-3 sm:grid-cols-2">{checklist.map(([name, status]) => <button key={name} onClick={() => { const doc = documents.find((item) => item.category === name); if (doc) onSelect(doc); else onNotify(`${name} is still missing.`) }} className="flex items-center gap-3 rounded-lg border border-[#eeeeea] p-3 text-left hover:bg-[#fafaf8]"><span className={`flex h-7 w-7 items-center justify-center rounded-full ${status === 'Approved' ? 'bg-[#e8f5e5] text-[#14a800]' : status === 'Rejected' ? 'bg-[#fff0ed] text-[#d35c49]' : status === 'Pending review' ? 'bg-[#fff5db] text-[#b17a00]' : 'bg-[#f1f1ed] text-[#888880]'}`}>{status === 'Approved' ? <CheckCircle2 size={14} /> : status === 'Rejected' ? <XCircle size={14} /> : status === 'Pending review' ? <Clock3 size={14} /> : <AlertTriangle size={14} />}</span><span className="flex-1"><span className="block text-xs font-medium">{name}</span><span className="mt-0.5 block text-[11px] text-[#96968e]">{status} · Jan 2026</span></span><ArrowUpRight size={14} className="text-[#aaa9a0]" /></button>)}</div></section><section className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-center justify-between"><div><h2 className="text-sm font-semibold">Next steps</h2><p className="mt-1 text-xs text-[#85857d]">Keep ABC Ltd on track</p></div><CheckSquare size={18} className="text-[#8aa584]" /></div><div className="mt-5 space-y-3"><button onClick={onUpload} className="flex w-full items-start gap-3 rounded-lg bg-[#f3faf1] p-3 text-left"><UploadCloud size={17} className="mt-0.5 text-[#14a800]" /><span><span className="block text-xs font-semibold">Upload missing documents</span><span className="mt-1 block text-[11px] text-[#777770]">11 items still need your attention</span></span></button><button onClick={() => onNotify('Opened deadline details.')} className="flex w-full items-start gap-3 rounded-lg border border-[#eeeeea] p-3 text-left"><CalendarDays size={17} className="mt-0.5 text-[#b17a00]" /><span><span className="block text-xs font-semibold">Upcoming deadline</span><span className="mt-1 block text-[11px] text-[#777770]">Bank statement due today</span></span></button><button onClick={() => onNotify('Message composer opened.')} className="flex w-full items-start gap-3 rounded-lg border border-[#eeeeea] p-3 text-left"><MessageSquare size={17} className="mt-0.5 text-[#4671c6]" /><span><span className="block text-xs font-semibold">Ask Sophie a question</span><span className="mt-1 block text-[11px] text-[#777770]">Usually replies within one business day</span></span></button></div></section></div><section className="rounded-xl border border-[#e5e5df] bg-white"><div className="flex items-center justify-between border-b border-[#eeeeea] px-5 py-4"><div><h2 className="text-sm font-semibold">Recent documents</h2><p className="mt-1 text-xs text-[#85857d]">Your latest activity</p></div><button onClick={onUpload} className="text-xs font-semibold text-[#14a800]">Upload another</button></div><div className="divide-y divide-[#f1f1ed]">{documents.slice(0, 3).map((doc) => <button key={doc.id} onClick={() => onSelect(doc)} className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-[#fafaf8]"><FileText size={17} className="text-[#8aa584]" /><span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium">{doc.name}</span><span className="text-[11px] text-[#92928a]">{doc.category} · {doc.date}</span></span><StatusBadge label={doc.status} /></button>)}</div></section></div>
-}
-
-function ClientDocuments({ documents, onUpload, onSelect, onNotify }: { documents: DocumentRecord[]; onUpload: () => void; onSelect: (doc: DocumentRecord) => void; onNotify: (message: string) => void }) { return <div className="space-y-5"><div className="flex flex-col gap-3 rounded-xl border border-[#e5e5df] bg-white p-4 sm:flex-row"><div className="relative flex-1"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9b9b93]" size={16} /><input placeholder="Search your documents..." className="h-10 w-full rounded-lg border border-[#e3e3de] bg-[#fafaf8] pl-9 pr-3 text-xs outline-none" /></div><select className="h-10 rounded-lg border border-[#e3e3de] bg-white px-3 text-xs"><option>All statuses</option><option>Approved</option><option>Pending review</option><option>Rejected</option></select><button onClick={onUpload} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#14a800] px-4 text-xs font-semibold text-white"><UploadCloud size={15} /> Upload</button></div><div className="rounded-xl border border-[#e5e5df] bg-white"><div className="border-b border-[#eeeeea] px-5 py-4"><h2 className="text-sm font-semibold">My documents</h2><p className="mt-1 text-xs text-[#85857d]">All files shared with your accounting team</p></div><div className="divide-y divide-[#f1f1ed]">{documents.map((doc) => <button key={doc.id} onClick={() => onSelect(doc)} className="flex w-full items-center gap-3 px-5 py-4 text-left hover:bg-[#fafaf8]"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#f1f5ef] text-[#638d5e]"><FileText size={16} /></span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{doc.name}</span><span className="mt-1 block text-[11px] text-[#92928a]">{doc.category} · {doc.period} · v{doc.version}</span></span><span className="hidden text-[11px] text-[#92928a] sm:block">{doc.size}</span><StatusBadge label={doc.status} /><ArrowUpRight size={14} className="text-[#aaa9a0]" /></button>)}</div></div><button onClick={() => onNotify('Secure export prepared.')} className="text-xs font-semibold text-[#14a800]"><Download size={14} className="mr-1 inline" /> Download document register</button></div> }
-
-function ClientRequests({ requests, onUpload, onNotify }: { requests: RequestRecord[]; onUpload: () => void; onNotify: (message: string) => void }) { return <div className="space-y-5"><div className="grid gap-4 sm:grid-cols-3"><MiniStat label="Open requests" value="3" detail="Need your attention" icon={ClipboardListIcon} /><MiniStat label="Due this week" value="1" detail="Bank statement" icon={Clock3} /><MiniStat label="Completion" value="74%" detail="11 items missing" icon={CheckCircle2} /></div><div className="rounded-xl border border-[#e5e5df] bg-white"><div className="flex items-center justify-between border-b border-[#eeeeea] px-5 py-4"><div><h2 className="text-sm font-semibold">Requests from Sophie</h2><p className="mt-1 text-xs text-[#85857d]">Upload each item before its due date</p></div><button onClick={onNotify.bind(null, 'Request help message opened.')} className="text-xs font-semibold text-[#14a800]">Ask a question</button></div><div className="divide-y divide-[#f1f1ed]">{requests.map((request) => <div key={request.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#fff5db] text-[#b17a00]"><FileText size={16} /></span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="text-xs font-semibold">{request.title}</p><PriorityBadge label={request.priority} /></div><p className="mt-1 text-[11px] text-[#92928a]">{request.category} · Due {request.due} · {request.status}</p></div><StatusBadge label={request.status} /><button onClick={onUpload} className="rounded-lg bg-[#14a800] px-3 py-2 text-[11px] font-semibold text-white">Upload</button></div>)}</div></div></div> }
-
-function ClientTasks({ tasks, onComplete, onNotify }: { tasks: TaskRecord[]; onComplete: (id: string) => void; onNotify: (message: string) => void }) { return <div className="space-y-5"><div className="grid gap-4 sm:grid-cols-4">{['Upcoming', 'Due today', 'Overdue', 'Completed'].map((status) => <div key={status} className="rounded-xl border border-[#e5e5df] bg-white p-4"><p className="text-xs text-[#777770]">{status}</p><p className="mt-3 text-2xl font-semibold">{tasks.filter((task) => task.status === status).length || 0}</p></div>)}</div><div className="rounded-xl border border-[#e5e5df] bg-white"><div className="border-b border-[#eeeeea] px-5 py-4"><h2 className="text-sm font-semibold">Your tasks and deadlines</h2><p className="mt-1 text-xs text-[#85857d]">Complete a task after you have uploaded the requested files</p></div><div className="divide-y divide-[#f1f1ed]">{tasks.length ? tasks.map((task) => <div key={task.id} className="flex items-center gap-3 px-5 py-4"><button disabled={task.status === 'Completed'} onClick={() => onComplete(task.id)} className={`flex h-5 w-5 items-center justify-center rounded border ${task.status === 'Completed' ? 'border-[#14a800] bg-[#14a800] text-white' : 'border-[#c9c9c2] text-transparent hover:border-[#14a800]'}`} aria-label={`Complete ${task.title}`}><CheckCircle2 size={13} /></button><div className="min-w-0 flex-1"><p className="text-xs font-medium">{task.title}</p><p className="mt-1 text-[11px] text-[#92928a]">Due {task.due}</p></div><PriorityBadge label={task.priority} /><StatusBadge label={task.status} /></div>) : <EmptyState title="No tasks yet" detail="Your accountant will add tasks here when action is needed." onNotify={onNotify} />}</div></div><button onClick={() => onNotify('Calendar view opened.')} className="inline-flex items-center gap-2 rounded-lg border border-[#deded8] bg-white px-3 py-2 text-xs font-semibold text-[#5d5d57]"><CalendarDays size={15} /> Open calendar view</button></div> }
-
-function ClientMessages({ onNotify }: { onNotify: (message: string) => void }) { return <div className="grid gap-5 xl:grid-cols-[1.3fr_0.7fr]"><section className="rounded-xl border border-[#e5e5df] bg-white"><div className="flex items-center justify-between border-b border-[#eeeeea] px-5 py-4"><div><h2 className="text-sm font-semibold">Messages with Sophie Turner</h2><p className="mt-1 text-xs text-[#85857d]">Your document conversations are kept together</p></div><button onClick={() => onNotify('New conversation started.')} className="rounded-lg bg-[#14a800] px-3 py-2 text-[11px] font-semibold text-white"><Plus size={14} className="mr-1 inline" /> New message</button></div><div className="space-y-4 p-5"><div className="max-w-[80%] rounded-xl rounded-tl-sm bg-[#f3f7f1] p-4"><p className="text-[11px] font-semibold text-[#356d2f]">Sophie Turner · Accountant</p><p className="mt-2 text-xs leading-5 text-[#4f4f49]">Please upload the complete bank statement. We are missing pages 3–5 from the current file.</p><p className="mt-2 text-[10px] text-[#9a9a92]">Today, 9:48 AM</p></div><div className="ml-auto max-w-[80%] rounded-xl rounded-tr-sm bg-[#eaf6e7] p-4"><p className="text-[11px] font-semibold text-[#356d2f]">Alex Morgan · You</p><p className="mt-2 text-xs leading-5 text-[#4f4f49]">Uploading the complete statement now. Thanks for flagging this.</p><p className="mt-2 text-[10px] text-[#9a9a92]">Today, 9:51 AM</p></div></div><div className="border-t border-[#eeeeea] p-4"><div className="flex items-end gap-2"><textarea rows={2} placeholder="Write a message to your accountant..." className="flex-1 resize-none rounded-lg border border-[#e2e2dc] p-3 text-xs outline-none focus:border-[#8bcf7e]" /><button onClick={() => onNotify('Message sent to Sophie.')} className="rounded-lg bg-[#14a800] p-3 text-white" aria-label="Send message"><Send size={16} /></button></div><p className="mt-2 text-[10px] text-[#92928a]"><Paperclip size={12} className="mr-1 inline" /> Attach a file or mention your accountant</p></div></section><section className="rounded-xl border border-[#e5e5df] bg-white p-5"><h2 className="text-sm font-semibold">Portal tools</h2><div className="mt-4 space-y-2"><button onClick={() => onNotify('Company profile opened.')} className="flex w-full items-center gap-3 rounded-lg border border-[#eeeeea] p-3 text-left text-xs font-medium"><Building2 size={16} className="text-[#638d5e]" /> Company profile <ArrowUpRight size={14} className="ml-auto text-[#aaa9a0]" /></button><button onClick={() => onNotify('Team management opened.')} className="flex w-full items-center gap-3 rounded-lg border border-[#eeeeea] p-3 text-left text-xs font-medium"><Users size={16} className="text-[#638d5e]" /> Manage team access <ArrowUpRight size={14} className="ml-auto text-[#aaa9a0]" /></button><button onClick={() => onNotify('Security settings opened.')} className="flex w-full items-center gap-3 rounded-lg border border-[#eeeeea] p-3 text-left text-xs font-medium"><ShieldCheck size={16} className="text-[#638d5e]" /> Security & sign-in <ArrowUpRight size={14} className="ml-auto text-[#aaa9a0]" /></button></div></section></div> }
-
-function EmptyState({ title, detail, onNotify }: { title: string; detail: string; onNotify: (message: string) => void }) { return <div className="p-10 text-center"><Files className="mx-auto text-[#9aaa96]" size={28} /><p className="mt-3 text-sm font-semibold">{title}</p><p className="mt-1 text-xs text-[#85857d]">{detail}</p><button onClick={() => onNotify('Your accountant has been notified.')} className="mt-4 text-xs font-semibold text-[#14a800]">Contact accountant</button></div> }
-
-function IntegrationsView({ isClient, onNotify }: { isClient: boolean; onNotify: (message: string) => void }) {
-  return <div className="space-y-5"><section className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start"><div><p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#14a800]">{isClient ? 'Your connected apps' : 'Integration control center'}</p><h2 className="mt-1 text-base font-semibold">Cloud document classification & sync</h2><p className="mt-1 max-w-2xl text-xs leading-5 text-[#85857d]">Classify every upload by client, period, category, and confidence. Choose where documents and working papers should sync without locking Ledgerly to one provider.</p></div><span className="inline-flex items-center gap-2 rounded-full bg-[#fff5db] px-3 py-1.5 text-[11px] font-semibold text-[#a67500]"><Zap size={13} /> Demo connections</span></div><div className="mt-5 grid gap-3 sm:grid-cols-3"><div className="rounded-lg bg-[#f7faf6] p-3"><div className="flex items-center gap-2 text-[#14a800]"><FileCheck2 size={15} /><span className="text-xs font-semibold">Classification</span></div><p className="mt-2 text-[11px] leading-4 text-[#777770]">Rules suggest category, period, and duplicate matches before review.</p></div><div className="rounded-lg bg-[#f7faf6] p-3"><div className="flex items-center gap-2 text-[#14a800]"><RefreshCw size={15} /><span className="text-xs font-semibold">Two-way sync</span></div><p className="mt-2 text-[11px] leading-4 text-[#777770]">Track provider, external file ID, sync status, and last update.</p></div><div className="rounded-lg bg-[#f7faf6] p-3"><div className="flex items-center gap-2 text-[#14a800]"><ShieldCheck size={15} /><span className="text-xs font-semibold">Permission aware</span></div><p className="mt-2 text-[11px] leading-4 text-[#777770]">Client visibility stays separate from accounting-only notes.</p></div></div></section><section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{storageProviders.map(({ name, kind, detail, icon: Icon, status }) => <div key={name} className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-start justify-between"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#f0f6ef] text-[#4f9850]"><Icon size={17} /></span><StatusBadge label="Not connected" /></div><h3 className="mt-4 text-sm font-semibold">{name}</h3><p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-[#a0a098]">{kind}</p><p className="mt-3 min-h-8 text-xs leading-5 text-[#777770]">{detail}</p><div className="mt-5 flex items-center justify-between border-t border-[#f0f0eb] pt-4"><span className="text-[10px] text-[#92928a]">{status}</span><button onClick={() => onNotify(`${name} connection setup is ready for configuration.`)} className="inline-flex items-center gap-1.5 rounded-lg bg-[#14a800] px-3 py-2 text-[11px] font-semibold text-white">Connect <ExternalLink size={12} /></button></div></div>)}</section><section className="grid gap-4 xl:grid-cols-[1.2fr_0.8fr]"><div className="rounded-xl border border-[#e5e5df] bg-white p-5"><div className="flex items-center justify-between"><div><h2 className="text-sm font-semibold">Classification rules</h2><p className="mt-1 text-xs text-[#85857d]">Applied to uploads on both sides of the portal</p></div><button onClick={() => onNotify('Classification rule editor opened.')} className="rounded-lg border border-[#deded8] px-3 py-2 text-xs font-semibold text-[#5d5d57]">Manage rules</button></div><div className="mt-4 divide-y divide-[#f1f1ed]">{[['Bank statement', 'Bank Statements', 'Jan–Dec period detected'], ['Invoice or receipt', 'Sales / Purchase Invoices', 'Supplier and invoice number'], ['Payroll report', 'Payroll', 'Pay period and employee count'], ['Tax filing', 'VAT / PAYE / Tax', 'Quarter and filing deadline']].map(([signal, category, extract]) => <div key={signal} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center"><span className="flex h-7 w-7 items-center justify-center rounded-md bg-[#f4f6f1] text-[#6a9563]"><Tags size={14} /></span><div className="min-w-0 flex-1"><p className="text-xs font-semibold">{signal}</p><p className="mt-0.5 text-[11px] text-[#92928a]">Classifies as {category} · extracts {extract}</p></div><span className="rounded-full bg-[#e8f5e5] px-2 py-1 text-[10px] font-semibold text-[#27821e]">Active</span></div>)}</div></div><div className="rounded-xl border border-[#e5e5df] bg-white p-5"><h2 className="text-sm font-semibold">Sync activity</h2><p className="mt-1 text-xs text-[#85857d]">Unified document layer status</p><div className="mt-5 space-y-4">{[['DOC-1047', 'Google Drive', 'Synced 8 min ago'], ['DOC-1044', 'Dropbox', 'Synced yesterday'], ['DOC-1048', 'Portal upload', 'Classification pending']].map(([id, source, detail]) => <div key={id} className="flex items-center gap-3"><span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#f0f6ef] text-[#4f9850]"><Check size={14} /></span><div className="min-w-0 flex-1"><p className="text-xs font-semibold">{id} · {source}</p><p className="mt-0.5 text-[11px] text-[#92928a]">{detail}</p></div><button onClick={() => onNotify(`Sync details opened for ${id}.`)} className="text-[#14a800]" aria-label={`Open sync details for ${id}`}><ArrowUpRight size={14} /></button></div>)}</div></div></section></div>
-}
-
-function StatusBadge({ label }: { label: string }) { const tone = label.toLowerCase(); const style = tone.includes('approved') || tone.includes('complete') || tone.includes('on track') ? 'bg-[#e8f5e5] text-[#27821e]' : tone.includes('pending') || tone.includes('progress') || tone.includes('today') || tone.includes('upcoming') ? 'bg-[#fff5db] text-[#a67500]' : tone.includes('reject') || tone.includes('overdue') || tone.includes('risk') || tone.includes('attention') ? 'bg-[#fff0ed] text-[#c95845]' : 'bg-[#f1f1ed] text-[#777770]'; return <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-semibold ${style}`}>{label}</span> }
-function PriorityBadge({ label }: { label: string }) { return <span className={`text-[10px] font-semibold ${label === 'High' ? 'text-[#c95845]' : label === 'Medium' ? 'text-[#b17a00]' : 'text-[#85857d]'}`}>{label}</span> }
-function MiniStat({ label, value, detail, icon: Icon }: { label: string; value: string; detail: string; icon: typeof Files }) { return <div className="rounded-xl border border-[#e5e5df] bg-white p-4"><div className="flex items-start justify-between"><p className="text-xs text-[#777770]">{label}</p><Icon size={16} className="text-[#8aa584]" /></div><p className="mt-3 text-2xl font-semibold tracking-[-0.05em]">{value}</p><p className="mt-1 text-[11px] text-[#92928a]">{detail}</p></div> }
-
-function DocumentDrawer({ document, onClose, onApprove, onReject, isClient, onNotify }: { document: DocumentRecord; onClose: () => void; onApprove: () => void; onReject: () => void; isClient: boolean; onNotify: (message: string) => void }) { return <div className="fixed inset-0 z-50"><button className="absolute inset-0 bg-black/25" aria-label="Close document details" onClick={onClose} /><aside className="absolute right-0 top-0 h-full w-full max-w-[480px] overflow-y-auto bg-white shadow-2xl"><div className="flex items-center justify-between border-b border-[#e7e7e3] px-6 py-5"><div><p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#14a800]">Document details</p><h2 className="mt-1 max-w-[330px] truncate text-base font-semibold">{document.name}</h2></div><button onClick={onClose} className="rounded-md p-2 text-[#777770] hover:bg-[#f5f5f1]" aria-label="Close"><X size={18} /></button></div><div className="space-y-6 p-6"><div className="flex h-56 items-center justify-center rounded-xl border border-[#e8e8e3] bg-[#f7f7f4]"><div className="text-center"><FileText className="mx-auto text-[#8ba387]" size={40} strokeWidth={1.2} /><p className="mt-3 text-xs font-medium">Preview unavailable in demo</p><p className="mt-1 text-[11px] text-[#999991]">Secure preview will render here</p></div></div><div className="flex gap-2">{!isClient && document.status === 'Pending review' && <><button onClick={onApprove} className="flex-1 rounded-lg bg-[#14a800] py-2.5 text-xs font-semibold text-white">Approve document</button><button onClick={onReject} className="flex-1 rounded-lg border border-[#e0aaa0] py-2.5 text-xs font-semibold text-[#c95845]">Request changes</button></>}{isClient && document.status === 'Rejected' && <button onClick={() => onNotify('Resubmission upload opened.')} className="flex-1 rounded-lg bg-[#14a800] py-2.5 text-xs font-semibold text-white">Upload new version</button>}<button onClick={() => onNotify('Download link prepared securely.')} className="rounded-lg border border-[#deded8] px-3 py-2.5 text-[#66665f]" aria-label="Download"><Download size={16} /></button></div><div className="grid grid-cols-2 gap-4 rounded-lg border border-[#eeeeea] p-4">{[['Status', document.status], ['Client', document.client], ['Category', document.category], ['Period', document.period], ['Uploaded by', document.owner], ['Source', document.source]].map(([label, value]) => <div key={label}><p className="text-[10px] uppercase tracking-[0.08em] text-[#a0a098]">{label}</p><p className="mt-1 text-xs font-medium text-[#50504a]">{value}</p></div>)}</div><div><div className="flex items-center justify-between"><h3 className="text-sm font-semibold">Version history</h3><span className="text-[11px] text-[#92928a]">{document.version} versions</span></div><div className="mt-3 space-y-2"><div className="flex items-center gap-3 rounded-lg bg-[#f7f7f4] p-3"><span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#e8f5e5] text-[#14a800]"><CheckCircle2 size={14} /></span><div className="flex-1"><p className="text-xs font-medium">Version {document.version} · Current</p><p className="mt-1 text-[10px] text-[#92928a]">Uploaded {document.date} by {document.owner}</p></div><History size={15} className="text-[#aaa9a1]" /></div><div className="flex items-center gap-3 rounded-lg border border-[#eeeeea] p-3"><span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#f1f1ed] text-[#85857d]"><History size={14} /></span><div className="flex-1"><p className="text-xs font-medium">Version {Math.max(1, document.version - 1)}</p><p className="mt-1 text-[10px] text-[#92928a]">Previous revision retained</p></div></div></div></div><div><h3 className="text-sm font-semibold">Conversation</h3><div className="mt-3 rounded-lg bg-[#f7f7f4] p-3"><p className="text-xs leading-5 text-[#62625d]">Please upload the complete statement. The current document is missing pages 3–5.</p><p className="mt-2 text-[10px] text-[#a0a098]">Sophie Turner · Internal review note</p></div><div className="mt-3 flex gap-2"><input placeholder="Write a comment..." className="h-9 min-w-0 flex-1 rounded-lg border border-[#e3e3de] px-3 text-xs outline-none focus:border-[#8bcf7e]" /><button onClick={() => onNotify('Comment added to the document.')} className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#14a800] text-white" aria-label="Send comment"><Send size={14} /></button></div></div></div></aside></div> }
-
-function UploadModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: () => void }) { return <Modal title="Upload documents" eyebrow="Add to ABC Ltd" onClose={onClose}><div className="space-y-4"><label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[#9bc995] bg-[#f6fbf5] px-5 py-8 text-center"><UploadCloud className="text-[#14a800]" size={28} /><p className="mt-3 text-sm font-semibold">Drag files here or browse</p><p className="mt-1 text-[11px] text-[#85857d]">PDF, Word, Excel, CSV, JPG or PNG · Up to 50 MB</p><input type="file" multiple className="sr-only" onChange={() => undefined} /></label><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-medium">Category<select className="mt-1.5 h-10 w-full rounded-lg border border-[#e2e2dc] bg-white px-3 text-xs"><option>Bank Statements</option><option>Expense Receipts</option><option>VAT</option><option>General Correspondence</option></select></label><label className="text-xs font-medium">Accounting period<select className="mt-1.5 h-10 w-full rounded-lg border border-[#e2e2dc] bg-white px-3 text-xs"><option>January 2026</option><option>December 2025</option><option>Q4 2025</option></select></label></div><label className="block text-xs font-medium">Description<textarea rows={3} placeholder="Add context for your accountant..." className="mt-1.5 w-full resize-none rounded-lg border border-[#e2e2dc] p-3 text-xs outline-none focus:border-[#8bcf7e]" /></label><p className="flex items-center gap-2 text-[11px] text-[#85857d]"><Paperclip size={14} /> You can attach multiple files and add comments after upload.</p><div className="flex justify-end gap-2 border-t border-[#eeeeea] pt-4"><button onClick={onClose} className="rounded-lg border border-[#deded8] px-4 py-2.5 text-xs font-semibold text-[#62625d]">Cancel</button><button onClick={onSubmit} className="rounded-lg bg-[#14a800] px-4 py-2.5 text-xs font-semibold text-white">Upload & submit</button></div></div></Modal> }
-
-function RequestModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: () => void }) { return <Modal title="Create document request" eyebrow="New client request" onClose={onClose}><div className="space-y-4"><label className="block text-xs font-medium">Request title<input defaultValue="February accounting documents" className="mt-1.5 h-10 w-full rounded-lg border border-[#e2e2dc] px-3 text-xs outline-none focus:border-[#8bcf7e]" /></label><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-medium">Client<select className="mt-1.5 h-10 w-full rounded-lg border border-[#e2e2dc] bg-white px-3 text-xs"><option>ABC Ltd</option><option>Northstar Studio</option><option>Lumen Works</option></select></label><label className="text-xs font-medium">Category<select className="mt-1.5 h-10 w-full rounded-lg border border-[#e2e2dc] bg-white px-3 text-xs"><option>General Correspondence</option><option>Bank Statements</option><option>Payroll</option></select></label></div><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-medium">Due date<input type="date" defaultValue="2026-02-20" className="mt-1.5 h-10 w-full rounded-lg border border-[#e2e2dc] px-3 text-xs" /></label><label className="text-xs font-medium">Priority<select className="mt-1.5 h-10 w-full rounded-lg border border-[#e2e2dc] bg-white px-3 text-xs"><option>Medium</option><option>High</option><option>Low</option></select></label></div><label className="block text-xs font-medium">Instructions<textarea rows={3} placeholder="Tell the client exactly what is needed..." className="mt-1.5 w-full resize-none rounded-lg border border-[#e2e2dc] p-3 text-xs outline-none focus:border-[#8bcf7e]" /></label><label className="flex items-center gap-2 text-xs text-[#62625d]"><input type="checkbox" defaultChecked className="accent-[#14a800]" /> Repeat monthly</label><div className="flex justify-end gap-2 border-t border-[#eeeeea] pt-4"><button onClick={onClose} className="rounded-lg border border-[#deded8] px-4 py-2.5 text-xs font-semibold text-[#62625d]">Cancel</button><button onClick={onSubmit} className="rounded-lg bg-[#14a800] px-4 py-2.5 text-xs font-semibold text-white">Create request</button></div></div></Modal> }
-
-function Modal({ title, eyebrow, onClose, children }: { title: string; eyebrow: string; onClose: () => void; children: React.ReactNode }) { return <div className="fixed inset-0 z-50 flex items-center justify-center p-4"><button className="absolute inset-0 bg-black/25" onClick={onClose} aria-label="Close modal" /><div className="relative max-h-[90vh] w-full max-w-[520px] overflow-y-auto rounded-xl border border-[#e2e2dc] bg-white p-6 shadow-2xl"><div className="mb-5 flex items-start justify-between"><div><p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#14a800]">{eyebrow}</p><h2 className="mt-1 text-lg font-semibold tracking-[-0.03em]">{title}</h2></div><button onClick={onClose} className="rounded-md p-1.5 text-[#777770] hover:bg-[#f5f5f1]" aria-label="Close"><X size={18} /></button></div>{children}</div></div> }
-
-function LoginScreen({ onLogin }: { onLogin: (role: UserRole) => void }) {
-  const [role, setRole] = useState<UserRole>('accounting')
-  const [email, setEmail] = useState(role === 'accounting' ? 'sophie@northstaraccounting.com' : 'alex@abcltd.com')
-  const [password, setPassword] = useState('password')
-
-  function selectRole(nextRole: UserRole) {
-    setRole(nextRole)
-    setEmail(nextRole === 'accounting' ? 'sophie@northstaraccounting.com' : 'alex@abcltd.com')
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    const data = new FormData(event.currentTarget)
+    const password = String(data.get('password') ?? '')
+    setBusy(true); setError(''); setNotice('')
+    try {
+      if (step === 'login') {
+        await onLogin(email, password, data.has('remember'), kind)
+      } else if (step === 'email') {
+        await portal('recover', { data: { email } })
+        setNotice('If the account exists, check your email for a recovery code.')
+        setStep('code')
+      } else if (step === 'code') {
+        await portal('verify-recovery', { data: { email, code: String(data.get('code') ?? ''), mode: invite ? 'invite' : 'recovery' } })
+        setStep('password')
+      } else {
+        if (password !== data.get('confirm')) throw new Error('The passwords must match.')
+        await portal('reset-password', { data: { password } })
+        setNotice('Password saved. You can now sign in.')
+        setStep('login')
+        window.history.replaceState(null, '', '/')
+      }
+    } catch (error) {
+      setError((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
   }
 
-  return <main className="flex min-h-screen bg-[#f7f7f5] text-[#202124]"><section className="hidden w-[46%] flex-col justify-between bg-[#173b1a] p-10 text-white lg:flex"><div><div className="flex items-center gap-2.5"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#14a800] text-sm font-bold">L</span><span className="text-lg font-semibold tracking-[-0.04em]">ledgerly</span></div><div className="mt-28 max-w-md"><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#b7e4ae]">Secure client workspaces</p><h1 className="mt-5 text-5xl font-semibold leading-[1.05] tracking-[-0.06em]">Keep every filing, request, and deadline moving.</h1><p className="mt-6 text-sm leading-6 text-[#d5e7d2]">A shared document workspace built for accounting teams and the businesses they support.</p></div></div><div className="flex items-center gap-3 text-xs text-[#b7d4b4]"><ShieldCheck size={16} /> Bank-grade access controls, audit-ready activity</div></section><section className="flex flex-1 items-center justify-center px-5 py-10 sm:px-10"><div className="w-full max-w-[430px]"><div className="mb-10 lg:hidden"><div className="flex items-center gap-2.5"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#14a800] text-sm font-bold text-white">L</span><span className="text-lg font-semibold tracking-[-0.04em]">ledgerly</span></div></div><div className="mb-8"><p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#14a800]">Welcome back</p><h2 className="mt-2 text-3xl font-semibold tracking-[-0.05em]">Sign in to Ledgerly</h2><p className="mt-2 text-sm text-[#777770]">Choose your workspace to continue.</p></div><div className="mb-6 grid grid-cols-2 gap-2 rounded-xl bg-[#ededE8] p-1"><button onClick={() => selectRole('accounting')} className={`rounded-lg px-3 py-3 text-left text-xs font-semibold transition ${role === 'accounting' ? 'bg-white text-[#168708] shadow-sm' : 'text-[#777770]'}`}><span className="block">Accounting team</span><span className="mt-1 block text-[10px] font-normal opacity-75">Manage client work</span></button><button onClick={() => selectRole('business')} className={`rounded-lg px-3 py-3 text-left text-xs font-semibold transition ${role === 'business' ? 'bg-white text-[#236294] shadow-sm' : 'text-[#777770]'}`}><span className="block">Business client</span><span className="mt-1 block text-[10px] font-normal opacity-75">Access your portal</span></button></div><form onSubmit={(event) => { event.preventDefault(); onLogin(role) }} className="space-y-4"><label className="block text-xs font-semibold">Work email<input value={email} onChange={(event) => setEmail(event.target.value)} type="email" required className="mt-2 h-11 w-full rounded-lg border border-[#deded8] bg-white px-3 text-sm outline-none transition focus:border-[#8bcf7e] focus:ring-2 focus:ring-[#dff4db]" /></label><label className="block text-xs font-semibold">Password<div className="relative mt-2"><input value={password} onChange={(event) => setPassword(event.target.value)} type="password" required className="h-11 w-full rounded-lg border border-[#deded8] bg-white px-3 text-sm outline-none transition focus:border-[#8bcf7e] focus:ring-2 focus:ring-[#dff4db]" /></div></label><div className="flex items-center justify-between text-xs"><label className="flex items-center gap-2 text-[#777770]"><input type="checkbox" defaultChecked className="accent-[#14a800]" /> Keep me signed in</label><button type="button" className="font-semibold text-[#14a800]">Forgot password?</button></div><button type="submit" className="h-11 w-full rounded-lg bg-[#14a800] text-sm font-semibold text-white shadow-sm transition hover:bg-[#108e00]">Continue as {role === 'accounting' ? 'accounting team' : 'business client'}</button></form><p className="mt-8 text-center text-[11px] leading-5 text-[#92928a]">Demo access is enabled for this preview. Production authentication, MFA, sessions, and tenant enforcement connect at the service layer.</p></div></section></main>
+  const tab = (active: boolean) => 'rounded-lg px-3 py-3 text-left text-xs font-semibold transition ' +
+    (active ? 'bg-white text-[#168708] shadow-sm' : 'text-[#777770]')
+  const heading = step === 'login' ? 'Sign in to Ledgerly' : invite ? 'Accept your invitation' : 'Reset your password'
+  const button = { login: 'Continue as ' + (kind === 'firm' ? 'accounting team' : 'business client'),
+    email: 'Send recovery code', code: 'Verify code', password: 'Save password' }[step]
+
+  return <main className="flex min-h-screen bg-[#f7f7f5] text-[#202124]">
+    <section className="hidden w-[46%] flex-col justify-between bg-[#173b1a] p-10 text-white lg:flex">
+      <div><div className="flex items-center gap-2.5"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#14a800] text-sm font-bold">L</span>
+        <span className="text-lg font-semibold tracking-[-0.04em]">ledgerly</span></div>
+        <div className="mt-28 max-w-md"><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#b7e4ae]">Secure client workspaces</p>
+          <h1 className="mt-5 text-5xl font-semibold leading-[1.05] tracking-[-0.06em]">Keep every filing, request, and deadline moving.</h1>
+          <p className="mt-6 text-sm leading-6 text-[#d5e7d2]">A shared document workspace built for accounting teams and the businesses they support.</p>
+        </div>
+      </div>
+    </section>
+    <section className="flex flex-1 items-center justify-center px-5 py-10 sm:px-10">
+      <div className="w-full max-w-[430px]">
+        <div className="mb-10 flex items-center gap-2.5 lg:hidden"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#14a800] text-sm font-bold text-white">L</span>
+          <span className="text-lg font-semibold tracking-[-0.04em]">ledgerly</span></div>
+        <div className="mb-8">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#168708]">Welcome back</p>
+          <h2 className="mt-2 text-3xl font-semibold tracking-[-0.05em]">{heading}</h2>
+          {step === 'login' && <p className="mt-2 text-sm text-[#777770]">Choose your workspace to continue.</p>}
+        </div>
+        {step === 'login' && <div className="mb-6 grid grid-cols-2 gap-2 rounded-xl bg-[#edede8] p-1">
+          <button onClick={() => setKind('firm')} aria-pressed={kind === 'firm'} className={tab(kind === 'firm')}>
+            <span className="block">Accounting team</span><span className="mt-1 block text-[10px] font-normal">Manage client work</span>
+          </button>
+          <button onClick={() => setKind('client')} aria-pressed={kind === 'client'} className={tab(kind === 'client')}>
+            <span className="block">Business client</span><span className="mt-1 block text-[10px] font-normal">Access your portal</span>
+          </button>
+        </div>}
+        {sessionError && <div className="mb-4 space-y-2"><Feedback>{sessionError}</Feedback><button className={secondary} onClick={onRetry}>Check session again</button></div>}
+        <form key={step} onSubmit={submit} className="space-y-4">
+          {step !== 'password' && <Field label="Work email" type="email" autoComplete="username" value={email} maxLength={254}
+            required onChange={(event) => setEmail(event.target.value)} />}
+          {(step === 'login' || step === 'password') && <Field label={step === 'password' ? 'New password' : 'Password'}
+            name="password" type="password" autoComplete={step === 'login' ? 'current-password' : 'new-password'} required minLength={step === 'password' ? 12 : undefined} />}
+          {step === 'password' && <Field label="Confirm password" name="confirm" type="password" autoComplete="new-password" required minLength={12} />}
+          {step === 'code' && <Field label={invite ? 'Invitation code' : 'Recovery code'} name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6,10}" required />}
+          {step === 'login' && <div className="flex items-center justify-between gap-2 text-xs">
+            <label className="flex items-center gap-2 text-[#777770]"><input name="remember" type="checkbox" defaultChecked className="accent-[#14a800]" /> Keep me signed in</label>
+            <button type="button" onClick={() => { setStep('email'); setInvite(false); setError('') }} className="font-semibold text-[#168708]">Forgot password?</button>
+          </div>}
+          <Feedback>{error}</Feedback>
+          {notice && <p role="status" className="text-xs text-[#168708]">{notice}</p>}
+          <button type="submit" disabled={busy} className="h-11 w-full rounded-lg bg-[#14a800] text-sm font-semibold text-white shadow-sm hover:bg-[#108e00] disabled:opacity-50">
+            {busy ? 'Please wait…' : button}
+          </button>
+          {step !== 'login' && <button type="button" className={secondary} onClick={() => {
+            setStep('login'); setInvite(false); setError(''); setNotice(''); window.history.replaceState(null, '', '/')
+          }}>Back to sign in</button>}
+        </form>
+      </div>
+    </section>
+  </main>
 }
 
+type PayePeriod = {
+  entity_name: string; status: 'open' | 'submitted' | 'approved' | 'closed'; period_start: string; period_end: string
+  can_prepare: boolean; can_review: boolean; return_note: string | null
+  reconciliation: { payroll_total: string; return_total: string; note: string } | null
+  filing: { reference: string; filed_on: string } | null
+  requirements: { code: string; label: string; filename: string | null; phase: string; required: boolean }[]
+  eligible_documents: { id: string; filename: string }[]
+}
+
+function TaskDrawer({ item, workspace, onClose, onSaved }: { item: WorkItem; workspace: string; onClose: () => void; onSaved: () => void }) {
+  const [period, setPeriod] = useState<PayePeriod | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const path = 'workspaces/' + workspace + '/paye/' + item.id
+  useEffect(() => {
+    if (!item.paye) return
+    const controller = new AbortController()
+    portal<PayePeriod>(path, { signal: controller.signal }).then(setPeriod)
+      .catch((error: Error) => { if (!controller.signal.aborted) setError(error.message) })
+    return () => controller.abort()
+  }, [item.paye, path])
+
+  async function change(event: FormEvent<HTMLFormElement>, operation: string, requirement?: string) {
+    event.preventDefault()
+    if (busy) return
+    const input = Object.fromEntries(new FormData(event.currentTarget))
+    if (requirement) input.requirement_code = requirement
+    setBusy(true); setError('')
+    try {
+      await portal(path, { data: { operation, input } })
+      setPeriod(await portal<PayePeriod>(path))
+      onSaved()
+    } catch (error) {
+      setError((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const preparing = period?.status === 'open' && period.can_prepare
+  const filing = period?.status === 'approved' && period.can_prepare
+  return <Surface title={item.title} eyebrow="Tasks & deadlines" drawer onClose={onClose}>
+    <p className="text-xs">{item.client_name} · {formatDate(item.due_on)}</p>
+    <p className="text-xs text-[#777770]">{period?.status ?? item.action_label}</p>
+    <Feedback>{error}</Feedback>
+    {item.paye && !period && !error && <Empty>Loading PAYE period…</Empty>}
+    {period && <>
+      <p className="text-xs">{period.entity_name} · {formatDate(period.period_start)} – {formatDate(period.period_end)}</p>
+      {period.return_note && <p className="rounded-lg bg-[#fff5db] p-3 text-xs">{period.return_note}</p>}
+      <h3 className="text-sm font-semibold">Evidence</h3>
+      {period.requirements.map((requirement) => <div key={requirement.code} className="rounded-lg border border-[#eeeeea] p-3 text-xs">
+        <p className="font-semibold">{requirement.label} · {requirement.required ? 'Required' : 'Optional'}</p>
+        <p className="mt-1">{requirement.filename ?? 'No file linked'}</p>
+        {(preparing || filing && requirement.phase === 'filing') && period.eligible_documents.length > 0 &&
+          <form onSubmit={(event) => void change(event, 'link', requirement.code)} className="mt-2 space-y-2">
+            <select aria-label={'File for ' + requirement.label} name="version_id" className={field} required>
+              <option value="">Choose a document</option>{period.eligible_documents.map((doc) => <option value={doc.id} key={doc.id}>{doc.filename}</option>)}
+            </select><button className={secondary} disabled={busy}>Link evidence</button>
+          </form>}
+      </div>)}
+      {period.reconciliation && <p className="text-xs">Reconciled {period.reconciliation.payroll_total} payroll · {period.reconciliation.return_total} return</p>}
+      {preparing && <><form className="space-y-2" onSubmit={(event) => void change(event, 'reconcile')}>
+        <Field name="payroll_total" label="Payroll PAYE total" type="number" step="0.01" min="0" required defaultValue={period.reconciliation?.payroll_total} />
+        <Field name="return_total" label="Return PAYE total" type="number" step="0.01" min="0" required defaultValue={period.reconciliation?.return_total} />
+        <Field name="note" label="Reconciliation note" required defaultValue={period.reconciliation?.note} />
+        <button className={secondary} disabled={busy}>Save reconciliation</button>
+      </form><form onSubmit={(event) => void change(event, 'submit')}><button className={primary} disabled={busy}>Submit for approval</button></form></>}
+      {period.filing && <p className="text-xs">Filing {period.filing.reference} · {formatDate(period.filing.filed_on)}</p>}
+      {filing && <form onSubmit={(event) => void change(event, 'file')} className="space-y-2">
+        <Field name="reference" label="Filing reference" required /><Field name="filed_on" label="Filing date" type="date" required />
+        <button className={secondary} disabled={busy}>Record filing</button>
+      </form>}
+      {period.can_review && (period.status === 'submitted' || period.status === 'approved') && <>
+        <form onSubmit={(event) => void change(event, period.status === 'submitted' ? 'approve' : 'close')}>
+          <button className={primary} disabled={busy}>{period.status === 'submitted' ? 'Approve period' : 'Close period'}</button></form>
+        <form className="space-y-2" onSubmit={(event) => void change(event, 'return')}>
+          <Field name="note" label="Reason for returning" required /><button className={secondary} disabled={busy}>Return to preparer</button>
+        </form>
+      </>}
+    </>}
+  </Surface>
+}

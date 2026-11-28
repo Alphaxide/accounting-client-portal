@@ -1,0 +1,259 @@
+export type WorkspaceRole = 'client_owner' | 'client_accountant' | 'client_admin_it' | 'firm_partner_owner' | 'firm_admin_it'
+export type Workspace = { id: string; name: string; kind: 'firm' | 'client'; roles: WorkspaceRole[] }
+export type Entity = { id: string; name: string }
+export type Engagement = { id: string; client_name: string; service_scope: string; can_review_documents: boolean; entities: Entity[] }
+export type Navigation = Workspace & { entities: Entity[]; engagements: Engagement[] }
+export type Identity = { email: string; publishableKey: string; workspaces: Workspace[]; platformAdmin: boolean }
+
+export const roleNames: Record<WorkspaceRole, string> = {
+  client_owner: 'Client Owner',
+  client_accountant: 'Client Accountant',
+  client_admin_it: 'Client Admin / IT',
+  firm_partner_owner: 'Firm Partner / Owner',
+  firm_admin_it: 'Firm Admin / IT',
+}
+
+export class PortalError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
+
+export async function portal<T>(path: string, options: { method?: 'PUT'; data?: object; signal?: AbortSignal } = {}): Promise<T> {
+  const response = await fetch('/api/portal/' + path, {
+    method: options.method ?? (options.data ? 'POST' : 'GET'),
+    cache: 'no-store',
+    signal: options.signal,
+    ...(options.data ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options.data) } : {}),
+  })
+  if (!response.ok) {
+    const result = await response.json().catch(() => null)
+    throw new PortalError(result?.error ?? 'The backend is temporarily unavailable.', response.status)
+  }
+  if (response.status === 204) return undefined as T
+  if (response.headers.get('content-disposition')) return await response.blob() as T
+  if (!response.headers.get('content-type')?.includes('application/json')) return undefined as T
+  return await response.json()
+}
+
+export async function readIdentity(signal?: AbortSignal): Promise<Identity> {
+  const user = await portal<Pick<Identity, 'email' | 'publishableKey'>>('session', { signal })
+  const [access, platformAdmin] = await Promise.all([
+    portal<{ workspaces: Workspace[] }>('workspaces', { signal }),
+    portal<boolean>('access-admin/status', { signal }),
+  ])
+  return { ...user, ...access, platformAdmin }
+}
+
+export type DocumentVersion = {
+  document_id: string
+  version_id: string
+  version_number: number
+  is_current: boolean
+  entity_id: string
+  entity_name: string
+  period_start: string
+  period_end: string
+  filename: string
+  uploaded_at: string
+  scan_status: string
+  category: string | null
+  description: string | null
+  size_bytes: number | null
+  decision: 'approved' | 'rejected' | null
+  reason: string | null
+  reviewed_at: string | null
+  can_review: boolean
+}
+
+export type DocumentRecord = DocumentVersion & { key: string; scope: string; client: string }
+export type Comment = { id: string; author_side: 'client' | 'firm'; message: string; created_at: string; mine?: boolean; attachment?: { document_id: string; filename: string } | null }
+export type RequestRecord = {
+  id: string
+  scope: string
+  title: string
+  client_name: string
+  entity_id: string
+  entity_name: string
+  firm_name: string
+  category: string | null
+  due_on: string | null
+  priority: 'high' | 'medium' | 'low'
+  repeat_monthly: boolean
+  series_request_id?: string | null
+  instructions: string
+  created_at: string
+  completed_at: string | null
+  comments: Comment[]
+  files: { id: string; filename: string }[]
+}
+
+export type WorkItem = {
+  id: string
+  title: string
+  kind: 'obligation' | 'document_request'
+  client_name: string
+  due_on: string | null
+  state: 'completed' | 'overdue' | 'today' | 'upcoming' | 'unscheduled'
+  action_label: string
+  engagement_id: string | null
+  paye: boolean
+}
+
+export type Work = {
+  today: string
+  month: string
+  items: WorkItem[]
+  total: number
+  days: Record<string, number>
+  counts: Record<'active' | 'completed' | 'overdue' | 'today' | 'upcoming' | 'unscheduled', number>
+}
+export type WorkspaceData = {
+  navigation: Navigation
+  documents: DocumentRecord[]
+  requests: RequestRecord[]
+  uploadEntities: Entity[]
+  work: Work | null
+}
+
+export type Timeline = {
+  can_edit: boolean
+  versions: {
+    id: string; number: number; filename: string; uploaded_at: string; scan_status: string
+    reviewed_at: string | null; decision: string | null; reason: string | null
+  }[]
+  comments: Comment[]
+  edits: string[]
+}
+
+export async function readWorkspace(workspace: Workspace, signal: AbortSignal): Promise<WorkspaceData> {
+  const root = 'workspaces/' + workspace.id
+  const navigation = await portal<Navigation>(root, { signal })
+  const isClient = workspace.kind === 'client'
+  const clientContent = navigation.roles.some((role) => role === 'client_owner' || role === 'client_accountant')
+  const operational = clientContent || navigation.roles.includes('firm_partner_owner')
+  const scopes = isClient
+    ? clientContent ? [{ path: root, client: navigation.name }] : []
+    : navigation.engagements.filter((engagement) => engagement.can_review_documents)
+      .map((engagement) => ({ path: root + '/engagements/' + engagement.id, client: engagement.client_name }))
+
+  const [results, uploadEntities, work] = await Promise.all([
+    Promise.all(scopes.map(async ({ path, client }) => {
+      const [documents, { requests }] = await Promise.all([
+        readDocuments(path, signal),
+        portal<{ requests: Omit<RequestRecord, 'scope'>[] }>(path + '/documents/requests', { signal }),
+      ])
+      return {
+        documents: documents.map((doc) => ({ ...doc, key: path + '/' + doc.document_id, scope: path, client })),
+        requests: requests.map((request) => ({ ...request, scope: path, files: request.files ?? [] })),
+      }
+    })),
+    clientContent ? portal<Entity[]>(root + '/documents/upload-entities', { signal }) : [],
+    operational ? portal<Work>(root + '/work', { signal }) : null,
+  ])
+  return {
+    navigation, uploadEntities, work,
+    documents: results.flatMap((group) => group.documents).sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at)),
+    requests: results.flatMap((group) => group.requests).sort((a, b) => b.created_at.localeCompare(a.created_at)),
+  }
+}
+
+async function readDocuments(path: string, signal: AbortSignal) {
+  const result: DocumentVersion[] = []
+  for (let offset = 0; ; offset += 30) {
+    const page = await portal<{ items: DocumentVersion[]; has_more: boolean }>(
+      path + '/documents?page_offset=' + offset, { signal },
+    )
+    result.push(...page.items.filter((item) => item.is_current))
+    if (!page.has_more) return result
+  }
+}
+
+export function documentStatus(document: Pick<DocumentVersion, 'scan_status' | 'decision'>) {
+  if (document.scan_status === 'pending') return 'Scanning'
+  if (document.scan_status === 'blocked') return 'Blocked'
+  if (document.scan_status !== 'clean') return 'Unavailable'
+  if (document.decision === 'approved') return 'Approved'
+  if (document.decision === 'rejected') return 'Rejected'
+  return 'Pending review'
+}
+
+export function requestStatus(request: RequestRecord, today: string) {
+  if (request.completed_at) return 'Complete'
+  if (request.due_on && request.due_on < today) return 'Overdue'
+  if (request.files.length || request.comments.some((comment) => comment.author_side === 'client')) return 'In progress'
+  return 'Open'
+}
+
+export function formatDate(date: string | null) {
+  if (!date) return 'Unscheduled'
+  return new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeZone: 'Africa/Nairobi' }).format(new Date(date))
+}
+
+export function formatTime(date: string) {
+  return new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Nairobi' }).format(new Date(date))
+}
+
+export function todayInNairobi() {
+  return new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone: 'Africa/Nairobi' }).format(new Date())
+}
+
+export function formatSize(size: number | null) {
+  if (size === null) return ''
+  if (size < 1024) return size + ' B'
+  if (size < 1024 * 1024) return (size / 1024).toFixed(0) + ' KB'
+  return (size / (1024 * 1024)).toFixed(1) + ' MB'
+}
+
+export function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
+export function exportRegister(documents: DocumentRecord[]) {
+  const rows = [
+    ['Document', 'Client', 'Entity', 'Category', 'Period start', 'Period end', 'Uploaded', 'Version', 'Status'],
+    ...documents.map((doc) => [doc.filename, doc.client, doc.entity_name, doc.category ?? '', doc.period_start,
+      doc.period_end, doc.uploaded_at, String(doc.version_number), documentStatus(doc)]),
+  ]
+  const csv = rows.map((row) => row.map((cell) => {
+    const safe = /^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(cell) ? "'" + cell : cell
+    return '"' + safe.replaceAll('"', '""') + '"'
+  }).join(',')).join('\r\n')
+  saveBlob(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }), 'document-register.csv')
+}
+
+const mimeTypes: Record<string, string> = {
+  pdf: 'application/pdf', doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  csv: 'text/csv', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
+}
+
+export type UploadTarget = {
+  entity_id: string; reporting_start: string; reporting_end: string
+  category: string; description: string; linked_request_id: string | null
+} | { previous_version_id: string }
+
+export async function uploadFile(workspace: string, publishableKey: string, target: UploadTarget, file: File, requestId: string) {
+  const mime = mimeTypes[file.name.split('.').at(-1)?.toLowerCase() ?? '']
+  if (!mime || file.size <= 0 || file.size > 50 * 1024 * 1024) {
+    throw new Error(file.name + ' needs a supported file type and must be between 1 byte and 50 MB.')
+  }
+  const root = 'workspaces/' + workspace + '/documents'
+  const replacement = 'previous_version_id' in target
+  const grant = await portal<{ version_id: string; upload_url: string | null }>(
+    replacement ? root + '/' + target.previous_version_id + '/replacements' : root + '/uploads',
+    { data: { ...(replacement ? {} : target), request_id: requestId, filename: file.name, mime_type: mime, file_size: file.size } },
+  )
+  if (grant.upload_url) {
+    const response = await fetch(grant.upload_url, { method: 'PUT', headers: { 'Content-Type': mime, apikey: publishableKey },
+      body: file, redirect: 'error', signal: AbortSignal.timeout(120_000) })
+    if (!response.ok && response.status !== 409) throw new Error('Could not transfer ' + file.name + '. Retry this upload.')
+  }
+  await portal(root + '/uploads/' + grant.version_id + '/complete', { data: {} })
+}
