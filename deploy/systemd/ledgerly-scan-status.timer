@@ -1,0 +1,10 @@
+[Unit]
+Description=Monitor the Ledgerly scan queue every minute
+
+[Timer]
+OnBootSec=1min
+OnCalendar=*-*-* *:*:00
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

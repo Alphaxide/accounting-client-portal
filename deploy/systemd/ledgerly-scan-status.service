@@ -1,0 +1,12 @@
+[Unit]
+Description=Check Ledgerly scan queue and ClamAV
+After=ledgerly-scan-worker.service
+
+[Service]
+Type=oneshot
+User=ledgerly-api
+EnvironmentFile=/etc/ledgerly/api.env
+ExecStart=/opt/ledgerly/current/bin/ledgerly-api --scan-status
+TimeoutStartSec=30s
+NoNewPrivileges=true
+PrivateTmp=true

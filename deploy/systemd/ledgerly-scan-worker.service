@@ -1,0 +1,16 @@
+[Unit]
+Description=Ledgerly document scan worker
+After=network-online.target clamav-daemon.service
+Wants=network-online.target clamav-daemon.service
+
+[Service]
+User=ledgerly-api
+EnvironmentFile=/etc/ledgerly/api.env
+ExecStart=/opt/ledgerly/current/bin/ledgerly-api --scan-worker
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

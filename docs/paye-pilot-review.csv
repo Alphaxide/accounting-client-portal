@@ -1,0 +1,2 @@
+candidate_code,area,title,requirement_type,frequency,source_owner,source_evidence,source_document,source_pages,due_date_rule,applicability_rule,effective_from,primary_owner,backup_owner,reviewer,review_status
+TAX-PAYE-001,Tax – PAYE,PAYE computation and return filing,Statutory,monthly,Payroll / tax lead,Payroll and return acknowledgement,Compliance_Management_System_List of obligations(1).pdf,"1, 7, 10, 13",,,,,,,pending_review
