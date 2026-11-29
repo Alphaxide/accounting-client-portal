@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(26);
+select plan(50);
 
 insert into auth.users (id, email) values
   ('10000000-0000-4000-8000-000000000001', 'owner@example.invalid'),
@@ -164,6 +164,117 @@ select lives_ok($$
   where item ->> 'name' = 'Trading Permit'
 $$, 'A general workspace accepts a firm-defined document type');
 reset role;
+
+-- Change the existing assignment as a platform admin, then exercise the
+-- same RPCs the API uses with the narrower permission.
+create temp table permission_scope on commit drop as
+select id from public.client_engagement_scopes where engagement_id = (select (state->>'engagement_id')::uuid from scenario);
+grant select on permission_scope to authenticated;
+prepare set_permissions(boolean, boolean, boolean) as
+select change_access_admin('set_file_permissions', jsonb_build_object(
+  'scope_id', id, 'user_id', '10000000-0000-4000-8000-000000000002',
+  'can_request_files', $1, 'can_review_files', $2, 'can_approve_files', $3
+)) from permission_scope;
+set local role authenticated;
+set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000002';
+select throws_ok('execute set_permissions(true,false,false)', 'PT403', null, 'A partner cannot grant themself file permissions');
+set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000003';
+select lives_ok('execute set_permissions(true,false,false)', 'Platform administration can grant request-only file permissions');
+set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000002';
+select is((select obj ->> 'can_request' from jsonb_array_elements(read_objective_workspaces(
+  '20000000-0000-4000-8000-000000000001') -> 'objectives') as obj where obj ->> 'title' = 'Business license renewal'),
+  'true', 'A request-only partner can still prepare a workspace checklist');
+select throws_ok($$ select change_objective_workspaces('20000000-0000-4000-8000-000000000001',
+  'complete', '{"id":"30000000-0000-4000-8000-000000000003"}') $$, 'PT403', null, 'Request-only partners cannot complete a workspace');
+reset role;
+prepare make_typed_request as select create_typed_document_request('10000000-0000-4000-8000-000000000002',
+  '20000000-0000-4000-8000-000000000001', (state->>'engagement_id')::uuid, (state->>'entity_id')::uuid,
+  '40000000-0000-4000-8000-000000000001', 'Send the current permit', '2030-05-20', 'Current permit',
+  null, 'medium', true, (select id from compliance_work.workspace_document_types where name = 'Trading Permit'))
+from scenario;
+select lives_ok('execute make_typed_request', 'A request-only partner can request a catalog document type');
+select generate_monthly_document_requests('2030-06-01');
+select is((select count(*) from compliance_work.document_requests where series_request_id = '40000000-0000-4000-8000-000000000001'
+  and document_type_id = (select id from compliance_work.workspace_document_types where name = 'Trading Permit')),
+  2::bigint, 'Recurring requests carry forward their document type');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000001';
+select ok(exists (select 1 from jsonb_array_elements(list_portal_document_types((state->>'client_id')::uuid)) as kind
+  where kind ->> 'name' = 'Trading Permit' and kind -> 'entity_ids' ? (state->>'entity_id')),
+  'The client can use the assigned firm catalog for the covered entity') from scenario;
+set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000004';
+select ok(not exists (select 1 from jsonb_array_elements(list_portal_document_types('20000000-0000-4000-8000-000000000002')) as kind
+  where kind ->> 'name' = 'Trading Permit'), 'A different firm cannot see a firm-specific document type');
+reset role;
+
+prepare typed_upload(date, uuid, uuid) as select prepare_typed_document_upload(
+  '10000000-0000-4000-8000-000000000001', (state->>'client_id')::uuid, (state->>'entity_id')::uuid, $2,
+  '2030-05-01', '2030-05-31', 'permit.csv', 'text/csv', 12, null, 'New permit', $3,
+  (select id from compliance_work.workspace_document_types where name = 'Trading Permit'), $1)
+from scenario;
+select throws_ok($$ execute typed_upload(null, '40000000-0000-4000-8000-000000000002', null) $$,
+  'PT400', null, 'A standalone permit upload needs an expiry date');
+select lives_ok($$ execute typed_upload('2031-05-20', '40000000-0000-4000-8000-000000000002', null) $$,
+  'A standalone upload can use the managed document type');
+select lives_ok($$ execute typed_upload('2031-05-20', '40000000-0000-4000-8000-000000000003',
+  '40000000-0000-4000-8000-000000000001') $$, 'A request upload uses the matching type');
+create temp table permits on commit drop as
+select version.id, document_id, version.object_key, version.upload_request_id from compliance_work.document_versions as version
+where version.upload_request_id in ('40000000-0000-4000-8000-000000000002', '40000000-0000-4000-8000-000000000003');
+insert into storage.objects (bucket_id, name, metadata)
+select 'compliance-evidence', object_key, '{"size":12,"mimetype":"text/csv"}' from permits;
+update compliance_work.document_versions as version
+set uploaded_at = clock_timestamp(), size_bytes = 12, content_type = 'text/csv',
+  scan_status = 'clean', scan_object_id = object.id, scan_object_version = object.version
+from permits join storage.objects as object on object.name = permits.object_key where version.id = permits.id;
+select is((select count(*) from jsonb_array_elements(list_client_documents(
+  '10000000-0000-4000-8000-000000000001', (state->>'client_id')::uuid, 'Trading Permit', null, null, 0)) as file
+  where file ->> 'expires_on' = '2031-05-20'), 2::bigint, 'Library search returns typed documents and their expiry dates') from scenario;
+prepare alter_permit(uuid, date) as select edit_typed_document(
+  '10000000-0000-4000-8000-000000000001', (state->>'client_id')::uuid,
+  (select document_id from permits where upload_request_id = $1), null, 'Edited',
+  '2030-05-01', '2030-05-31', (select id from compliance_work.workspace_document_types where name = 'Trading Permit'), $2, true
+) from scenario;
+select lives_ok($$ execute alter_permit('40000000-0000-4000-8000-000000000002', '2032-05-20') $$,
+  'A client can edit managed expiry metadata');
+select is((select doc.expires_on from compliance_work.documents as doc join permits on doc.id = permits.document_id
+  where permits.upload_request_id = '40000000-0000-4000-8000-000000000002'), date '2032-05-20', 'The library stores the new expiry');
+select throws_ok($$
+  select edit_typed_document('10000000-0000-4000-8000-000000000001', (state->>'client_id')::uuid,
+    (select document_id from permits where upload_request_id = '40000000-0000-4000-8000-000000000003'),
+    null, null, '2030-05-01', '2030-05-31', null, null, true) from scenario
+$$, 'PT409', null, 'A document uploaded to a typed request keeps that type');
+
+prepare permit_review(text, text) as select review_firm_document('10000000-0000-4000-8000-000000000002',
+  '20000000-0000-4000-8000-000000000001', (state->>'engagement_id')::uuid,
+  (select id from permits where upload_request_id = '40000000-0000-4000-8000-000000000002'), $1, $2)
+from scenario;
+select throws_ok($$ execute permit_review('approved', null) $$, 'PT404', null, 'Request-only partners cannot approve files');
+select throws_ok($$ execute permit_review('rejected', 'Unreadable') $$, 'PT404', null, 'Request-only partners cannot record review decisions');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000003';
+select lives_ok('execute set_permissions(false,false,true)', 'An approver can be granted approval without request or review');
+reset role;
+select throws_ok('execute make_typed_request', 'PT404', null, 'Revoking request permission blocks the request RPC');
+select throws_ok($$ execute permit_review('rejected', 'Unreadable') $$, 'PT404', null, 'An approval-only partner cannot request changes');
+select lives_ok($$ execute permit_review('approved', null) $$, 'An approval-only partner can approve the same clean file');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000003';
+select lives_ok('execute set_permissions(false,true,false)', 'Review can be granted independently of request and approval');
+reset role;
+select is((select item ->> 'can_approve' from jsonb_array_elements(list_firm_documents(
+  '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001',
+  (state->>'engagement_id')::uuid, 'permit.csv', null, null, 0)) as item
+  where item ->> 'version_id' = (select id::text from permits where upload_request_id = '40000000-0000-4000-8000-000000000003')),
+  'false', 'The library hides the approval action from a review-only partner') from scenario;
+select lives_ok($$
+  select review_firm_document('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001',
+    (state->>'engagement_id')::uuid, (select id from permits where upload_request_id = '40000000-0000-4000-8000-000000000003'),
+    'rejected', 'Unreadable') from scenario
+$$, 'A review-only partner can request changes to a file');
 
 select * from finish();
 rollback;

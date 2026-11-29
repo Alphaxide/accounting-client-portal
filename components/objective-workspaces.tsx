@@ -2,10 +2,9 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ClipboardList } from 'lucide-react'
-import { formatDate, formatTime, portal, type DocumentRecord, type Engagement, type RequestRecord } from '@/lib/portal'
+import { formatDate, formatTime, portal, type DocumentRecord, type DocumentType, type Engagement, type RequestRecord } from '@/lib/portal'
 import { Empty, Feedback, Field, Panel, Status, field, primary, secondary } from './portal-ui'
 
-type DocumentType = { id: string; name: string; metadata: 'none' | 'period' | 'expiry' }
 type ChecklistItem = DocumentType & {
   type_id: string; purpose: 'evidence' | 'output'; request_id: string | null; version_id: string | null
   filename: string | null; document_id: string | null; version_number: number | null
@@ -14,7 +13,7 @@ type ChecklistItem = DocumentType & {
 type Objective = {
   id: string; title: string; engagement_id: string; entity_id: string; entity_name: string; client_name: string
   period_start: string | null; period_end: string | null; due_on: string | null; completed_at: string | null
-  owner: string | null; items: ChecklistItem[]
+  owner: string | null; can_request: boolean; can_review: boolean; can_approve: boolean; items: ChecklistItem[]
 }
 type Workspaces = { types: DocumentType[]; objectives: Objective[]; engagements: Engagement[] }
 
@@ -96,7 +95,10 @@ export function ObjectiveWorkspaces({ workspace, documents, requests, revision, 
   const [catalog, setCatalog] = useState(false)
   const [engagementId, setEngagementId] = useState('')
   const run = useRef<{ id: string; values: string } | null>(null)
-  const engagements = data?.engagements ?? []
+  const engagements = (data?.engagements ?? []).flatMap((entry) => {
+    const entities = entry.entities.filter((entity) => entity.can_create !== false)
+    return entities.length ? [{ ...entry, entities }] : []
+  })
   const objective = data?.objectives.find((value) => value.id === selected)
   const engagement = engagements.find((value) => value.id === engagementId) ?? engagements[0]
   const complete = !!objective?.completed_at
@@ -170,7 +172,7 @@ export function ObjectiveWorkspaces({ workspace, documents, requests, revision, 
           update={update} busy={busy} onDocument={onDocument} onRequest={onRequest} onSaved={onSaved} />
       })}
       {!complete && <div className="space-y-3 border-t border-[#f1f1ed] p-5">
-        <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
+        {(objective.can_request || objective.can_review) && <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
           event.preventDefault()
           void update('add_item', { id: objective.id, ...Object.fromEntries(new FormData(event.currentTarget)) })
         }}>
@@ -181,12 +183,12 @@ export function ObjectiveWorkspaces({ workspace, documents, requests, revision, 
             <option value="evidence">Evidence</option><option value="output">Output</option>
           </select></label>
           <button className={secondary} disabled={busy}>Add checklist item</button>
-        </form>
-        <button className={primary} disabled={busy || !objective.items.length || !objective.items.every((item) => item.approved)}
+        </form>}
+        {objective.can_approve && <button className={primary} disabled={busy || !objective.items.length || !objective.items.every((item) => item.approved)}
           onClick={async () => {
             if (window.confirm('Complete this workspace and record the selected file versions?') &&
               await update('complete', { id: objective.id })) onSaved()
-          }}>Complete workspace</button>
+          }}>Complete workspace</button>}
         <p className="text-xs text-[#777770]">Approve a file version for every checklist item before completion.</p>
       </div>}
     </Panel>}
@@ -202,7 +204,7 @@ function WorkspaceItem({ item, objective, documents, linked, request, update, bu
   const [versionId, setVersionId] = useState('')
   const complete = !!objective.completed_at
   const requestedIds = new Set(request?.files.map((file) => file.id))
-  const matching = documents.filter((doc) => requestedIds.has(doc.document_id) || doc.category?.toLowerCase() === item.name.toLowerCase())
+  const matching = documents.filter((doc) => requestedIds.has(doc.document_id) || (doc.document_type_id ? doc.document_type_id === item.type_id : doc.category?.toLowerCase() === item.name.toLowerCase()))
   const other = documents.filter((doc) => !matching.includes(doc))
   const state = complete ? (item.purpose === 'output' ? 'Output recorded' : 'Used') :
     item.version_id ? item.approved ? 'Approved' : 'Awaiting approval' : item.received ? 'Received' : item.request_id ? 'Requested' : 'Missing'
@@ -226,15 +228,15 @@ function WorkspaceItem({ item, objective, documents, linked, request, update, bu
       {request && <button className={secondary} onClick={() => onRequest(request)}>View request {item.received > 0 && '· ' + item.received + ' received'}</button>}
       {linked && <button className={secondary} onClick={() => onDocument(linked)}>{linked.version_id === item.version_id ? 'Open document' : 'View version history'}</button>}
       {!complete && <>
-        <button className={secondary} disabled={busy || !documents.length} onClick={() => {
+        {objective.can_review && <button className={secondary} disabled={busy || !documents.length} onClick={() => {
           setVersionId(documents.some((doc) => doc.version_id === item.version_id) ? item.version_id! : '')
           setAction(action === 'link' ? undefined : 'link')
-        }}>{item.version_id ? 'Change linked version' : 'Link existing file'}</button>
-        {!item.request_id && <button className={secondary} disabled={busy}
+        }}>{item.version_id ? 'Change linked version' : 'Link existing file'}</button>}
+        {objective.can_request && !item.request_id && <button className={secondary} disabled={busy}
           onClick={() => setAction(action === 'request' ? undefined : 'request')}>Request file</button>}
-        {item.version_id && <button className={secondary} disabled={busy}
+        {objective.can_review && item.version_id && <button className={secondary} disabled={busy}
           onClick={() => void update('unlink', { id: objective.id, item_id: item.id })}>Unlink</button>}
-        {item.can_remove && <button className={secondary} disabled={busy}
+        {(objective.can_request || objective.can_review) && item.can_remove && <button className={secondary} disabled={busy}
           onClick={() => void update('remove_item', { id: objective.id, item_id: item.id })}>Remove checklist item</button>}
       </>}
     </div>
@@ -249,7 +251,7 @@ function WorkspaceItem({ item, objective, documents, linked, request, update, bu
               <option key={doc.version_id} value={doc.version_id}>{doc.filename} · v{doc.version_number}</option>)}</optgroup>}
           </select>
         </label>
-        {item.metadata === 'expiry' && <Field label="Expiry date" name="expires_on" type="date" min={objective.period_end ?? objective.due_on ?? undefined} defaultValue={item.expires_on ?? ''} required />}
+        {item.metadata === 'expiry' && <Field label="Expiry date" name="expires_on" type="date" min={objective.period_end ?? objective.due_on ?? undefined} key={versionId} defaultValue={documents.find((doc) => doc.version_id === versionId)?.expires_on ?? item.expires_on ?? ''} required />}
       </> : <label className="block font-medium">Instructions
         <textarea name="instructions" key={item.id} className={field} required maxLength={2000}
           defaultValue={'Please upload ' + item.name + ' for ' + objective.title + (reportingPeriod(objective) ? ' (' + reportingPeriod(objective) + ').' : '.')} />

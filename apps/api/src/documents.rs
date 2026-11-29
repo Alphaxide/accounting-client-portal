@@ -92,6 +92,8 @@ struct UploadForm {
     category: Option<String>,
     description: Option<String>,
     linked_request_id: Option<Uuid>,
+    selected_type: Option<Uuid>,
+    expiry: Option<String>,
     #[serde(flatten)]
     file: UploadFile,
 }
@@ -147,6 +149,11 @@ struct DocumentVersion {
     reason: Option<String>,
     reviewed_at: Option<String>,
     can_review: bool,
+    can_approve: Option<bool>,
+    document_type_id: Option<Uuid>,
+    type_metadata: Option<String>,
+    expires_on: Option<String>,
+    type_locked: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -494,7 +501,7 @@ async fn prepare(
         upload,
     };
     let registered: RegisteredUpload =
-        service_rpc(&supabase, "prepare_portal_document_upload", &request).await?;
+        service_rpc(&supabase, "prepare_typed_document_upload", &request).await?;
     upload_grant(&supabase, workspace_id, registered).await
 }
 

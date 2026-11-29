@@ -38,6 +38,10 @@ struct Metadata {
     description: Option<String>,
     reporting_start: String,
     reporting_end: String,
+    selected_type: Option<Uuid>,
+    expiry: Option<String>,
+    #[serde(default)]
+    change_type: bool,
 }
 
 #[derive(Deserialize)]
@@ -48,11 +52,29 @@ struct Comment {
 
 pub(super) fn routes() -> Router<Supabase> {
     Router::new()
+        .route("/api/v1/workspaces/{workspace_id}/documents/types", get(document_types))
         .route("/api/v1/workspaces/{workspace_id}/documents/{document_id}/timeline", get(timeline))
         .route("/api/v1/workspaces/{workspace_id}/documents/{document_id}/comments", post(comment))
         .route("/api/v1/workspaces/{workspace_id}/documents/{document_id}/metadata", post(edit))
         .route("/api/v1/workspaces/{workspace_id}/engagements/{engagement_id}/documents/{document_id}/timeline", get(timeline))
         .route("/api/v1/workspaces/{workspace_id}/engagements/{engagement_id}/documents/{document_id}/comments", post(comment))
+}
+
+async fn document_types(
+    State(supabase): State<Supabase>,
+    Path(workspace_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, UploadError> {
+    let token = bearer(&headers)?;
+    supabase.verify_user(token).await?;
+    let response = supabase
+        .get("/rest/v1/rpc/list_portal_document_types", token)?
+        .query(&[("workspace_id", workspace_id)])
+        .send()
+        .await
+        .map_err(|_| UploadError::unavailable())?;
+    let data: Value = super::rpc_response(response).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(data)))
 }
 
 async fn timeline(
@@ -93,8 +115,11 @@ async fn edit(
         "description": metadata.description,
         "reporting_start": metadata.reporting_start,
         "reporting_end": metadata.reporting_end,
+        "selected_type": metadata.selected_type,
+        "expiry": metadata.expiry,
+        "change_type": metadata.change_type,
     });
-    let _: bool = service_rpc(&supabase, "edit_portal_document", &request).await?;
+    let _: bool = service_rpc(&supabase, "edit_typed_document", &request).await?;
     Ok((
         StatusCode::NO_CONTENT,
         [(header::CACHE_CONTROL, "no-store")],

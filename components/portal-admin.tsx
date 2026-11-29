@@ -12,9 +12,9 @@ type Administration = {
   entities?: { id: string; name: string; organisation_id: string }[]
   sites?: { id: string; name: string; legal_entity_id: string }[]
   engagements?: { id: string; service_scope: string; status: string; client_organisation_id: string; firm_organisation_id: string }[]
-  scopes?: { id: string; engagement_id: string; legal_entity_id: string; site_id: string | null }[]
+  scopes?: { id: string; engagement_id: string; legal_entity_id: string; site_id: string | null; allows_document_review?: boolean }[]
   accountant_assignments?: { id: string; user_id: string; organisation_id: string; legal_entity_id: string; revoked_at: string | null }[]
-  partner_assignments?: { user_id: string; scope_id: string; revoked_at: string | null }[]
+  partner_assignments?: ({ user_id: string; scope_id: string; revoked_at: string | null } & Partial<Record<FilePermission, boolean>>)[]
   audit?: { id: string; occurred_at: string; actor_email: string | null; table_name: string; operation: string }[]
 }
 
@@ -27,6 +27,12 @@ const operations = [
 
 type Operation = typeof operations[number][0]
 type Choice = [string, string]
+const filePermissions = {
+  can_request_files: 'Request files and manage requests',
+  can_review_files: 'Link evidence and request changes',
+  can_approve_files: 'Approve files and complete workspaces',
+} as const
+type FilePermission = keyof typeof filePermissions
 
 function Select({ name, label, values, optional = false }: { name: string; label: string; values: Choice[]; optional?: boolean }) {
   return <label className="block text-xs font-medium">{label}<select className={field} name={name} required={!optional}>
@@ -39,6 +45,7 @@ export function AdminView({ workspace, platform, email, onSaved }: {
   workspace?: Workspace; platform: boolean; email: string; onSaved?: () => void
 }) {
   const [scope, setScope] = useState(platform ? 'platform' : 'workspace')
+  const [fileAssignment, setFileAssignment] = useState('')
   const [operation, setOperation] = useState<Operation>('invite')
   const [current, setCurrent] = useState<{ path: string; data: Administration } | null>(null)
   const [error, setError] = useState('')
@@ -108,6 +115,15 @@ export function AdminView({ workspace, platform, email, onSaved }: {
   const engagementChoices: Choice[] = engagements.filter((item) => item.status !== 'ended').map((item) => [item.id, engagementName(item.id)])
   const siteChoices: Choice[] = data?.sites?.map((item) => [item.id, entityName(item.legal_entity_id) + ' · ' + item.name]) ?? []
 
+  const fileAssignments = data?.partner_assignments?.flatMap((assignment) => {
+    const scope = data.scopes?.find((entry) => entry.id === assignment.scope_id && entry.allows_document_review)
+    if (!scope || assignment.revoked_at) return []
+    const member = active.find((entry) => entry.user_id === assignment.user_id)
+    return [{ ...assignment, key: assignment.scope_id + ':' + assignment.user_id,
+      label: engagementName(scope.engagement_id) + ' · ' + entityName(scope.legal_entity_id) + ' · ' + (member?.email ?? 'Partner') }]
+  }) ?? []
+  const selectedAssignment = fileAssignments.find((entry) => entry.key === fileAssignment) ?? fileAssignments[0]
+
   return <div className="space-y-5">
     {platform && team && <div className="flex gap-2">
       <button className={isPlatform ? primary : secondary} onClick={() => { setScope('platform'); setOperation('invite') }}>Platform administration</button>
@@ -171,6 +187,28 @@ export function AdminView({ workspace, platform, email, onSaved }: {
         <button className={primary} disabled={busy}><ShieldCheck size={15} /> {operation === 'invite' ? 'Send invitation' : 'Save changes'}</button>
       </form>}
     </Panel>
+    {isPlatform && selectedAssignment && <Panel title="File permissions" detail="Set what each assigned partner can do for this client entity.">
+      <form className="space-y-3 p-5" onSubmit={(event) => {
+        event.preventDefault()
+        const values = new FormData(event.currentTarget)
+        void mutate('set_file_permissions', {
+          user_id: selectedAssignment.user_id, scope_id: selectedAssignment.scope_id,
+          ...Object.fromEntries(Object.keys(filePermissions).map((name) => [name, values.has(name)])),
+        })
+      }}>
+        <label className="block text-xs font-medium">Assigned partner
+          <select className={field} value={selectedAssignment.key} onChange={(event) => setFileAssignment(event.target.value)}>
+            {fileAssignments.map((entry) => <option key={entry.key} value={entry.key}>{entry.label}</option>)}
+          </select>
+        </label>
+        <fieldset className="space-y-2" key={selectedAssignment.key} disabled={busy}>
+          {(Object.keys(filePermissions) as FilePermission[]).map((name) => <label className="flex items-center gap-2 text-xs" key={name}>
+            <input type="checkbox" name={name} defaultChecked={selectedAssignment[name] ?? true} />{filePermissions[name]}
+          </label>)}
+        </fieldset>
+        <button className={primary} disabled={busy}>Save file permissions</button>
+      </form>
+    </Panel>}
     {data && <Panel title="User management">
       {!data.memberships.length && <Empty>No workspace members.</Empty>}
       <div className="divide-y divide-[#f1f1ed]">{data.memberships.map((member) => <div key={member.organisation_id + member.user_id + member.role}

@@ -76,6 +76,29 @@ npx tsc --noEmit
 supabase test db
 ```
 
+### Staging and production rollout
+
+Use a separate Supabase staging database and configure the matching Auth
+invitation and recovery URLs. Give the staging web app the staging API URL.
+Run the API and scan worker with the same staging Supabase configuration and
+connect the worker to ClamAV. Supply environment values through the deployment
+platform's secrets configuration.
+
+1. Preview the pending migrations against the intended staging database. Apply
+   the migrations, then deploy the API, scan worker, and web app from the same
+   revision.
+2. In `/admin`, onboard a test client and open the invitation in a separate
+   browser session. Create a blank license-renewal workspace, add a managed
+   document type, and send a request. Upload a test file, wait for the scan, then
+   link and approve the file from the assigned firm account.
+3. Give a partner request permission only and verify that the partner can send
+   a request. Verify that a separate approval-only assignment can approve a
+   clean file and complete a workspace. Upload a replacement and verify that
+   the completed workspace still lists the exact file version it used.
+4. Once staging passes, preview the migration against the confirmed production
+   database. Apply it before deploying the API and web app, then check admin
+   sign-in, document listing, and the scanner queue.
+
 ## Learn More
 
 To learn more, take a look at the following resources:

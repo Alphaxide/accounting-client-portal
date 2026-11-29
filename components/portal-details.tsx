@@ -4,17 +4,32 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Download, FileText, History, Send, UploadCloud } from 'lucide-react'
 import {
   documentStatus, formatDate, formatTime, portal, requestStatus, saveBlob, todayInNairobi, uploadFile,
-  type Comment, type DocumentRecord, type Engagement, type Entity, type RequestRecord, type Timeline, type UploadTarget,
+  type Comment, type DocumentRecord, type DocumentType, type Engagement, type Entity, type RequestRecord, type Timeline, type UploadTarget,
 } from '@/lib/portal'
 import { Empty, Feedback, Field, Status, Surface, field, primary, secondary } from './portal-ui'
 
-const categories = ['General Correspondence', 'Bank Statements', 'Expense Receipts', 'VAT', 'Payroll', 'Sales Invoices', 'Purchase Invoices', 'Management Accounts']
+function DocumentTypeFields({ types, initial, expiry, locked = false, collectExpiry = false }: {
+  types: DocumentType[]; initial?: DocumentType; expiry?: string | null; locked?: boolean; collectExpiry?: boolean
+}) {
+  const [selected, setSelected] = useState(initial?.id ?? '')
+  const options = initial && !types.some((type) => type.id === initial.id) ? [initial, ...types] : types
+  const type = options.find((entry) => entry.id === selected)
+  return <>
+    {locked ? <div className="space-y-1 text-xs"><p className="font-medium">Document type</p><p>{type?.name}</p>
+      <input name="selected_type" type="hidden" value={selected} /></div> :
+      <label className="block text-xs font-medium">Document type
+        <select name="selected_type" className={field} value={selected} onChange={(event) => setSelected(event.target.value)}>
+          <option value="">Unclassified</option>
+          {options.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{entry.firm_name ? ' · ' + entry.firm_name : ''}</option>)}
+        </select>
+      </label>}
+    {collectExpiry && type?.metadata === 'expiry' && <Field key={type.id} name="expiry" label="Expiry date" type="date"
+      defaultValue={type.id === initial?.id ? expiry ?? '' : ''} required />}
+  </>
+}
 
-function Category({ initial = '', required = false }: { initial?: string; required?: boolean }) {
-  return <label className="block text-xs font-medium">Category
-    <input name="category" list="portal-categories" className={field} defaultValue={initial} maxLength={80} required={required} />
-    <datalist id="portal-categories">{categories.map((name) => <option key={name} value={name} />)}</datalist>
-  </label>
+function existingType(item: Pick<DocumentRecord, 'document_type_id' | 'category' | 'type_metadata'>): DocumentType | undefined {
+  if (item.document_type_id) return { id: item.document_type_id, name: item.category ?? 'Document type', metadata: item.type_metadata ?? 'none' }
 }
 
 function useMutation(onSaved: () => void) {
@@ -44,12 +59,14 @@ function text(data: FormData, key: string) {
   return String(data.get(key) ?? '').trim()
 }
 
-export function UploadModal({ workspace, entities, request, replacement, publishableKey, onClose, onSaved }: {
-  workspace: string; entities: Entity[]; request?: RequestRecord; replacement?: DocumentRecord
+export function UploadModal({ workspace, entities, types, request, replacement, publishableKey, onClose, onSaved }: {
+  workspace: string; entities: Entity[]; types: DocumentType[]; request?: RequestRecord; replacement?: DocumentRecord
   publishableKey: string; onClose: () => void; onSaved: () => void
 }) {
   const [files, setFiles] = useState<{ file: File; id: string }[]>([])
   const [completed, setCompleted] = useState<string[]>([])
+  const [entityId, setEntityId] = useState(request?.entity_id ?? entities[0]?.id ?? '')
+  const initialType = request && existingType(request)
   const retryTarget = useRef<UploadTarget | null>(null)
   const mutation = useMutation(onSaved)
   const reportingEnd = todayInNairobi()
@@ -65,8 +82,9 @@ export function UploadModal({ workspace, entities, request, replacement, publish
     const values = new FormData(event.currentTarget)
     const target: UploadTarget = retryTarget.current ?? (replacement ? { previous_version_id: replacement.version_id } : {
       entity_id: request?.entity_id ?? text(values, 'entity'), reporting_start: text(values, 'reporting_start'),
-      reporting_end: text(values, 'reporting_end'), category: text(values, 'category'),
+      reporting_end: text(values, 'reporting_end'), category: request?.category ?? null,
       description: text(values, 'description'), linked_request_id: request?.id ?? null,
+      selected_type: text(values, 'selected_type') || null, expiry: text(values, 'expiry') || null,
     })
     void mutation.run(async () => {
       if (!files.length) throw new Error('Choose at least one file.')
@@ -92,9 +110,10 @@ export function UploadModal({ workspace, entities, request, replacement, publish
       {files.length > 0 && <ul className="space-y-1 text-xs">{files.map(({ id, file }) => <li key={id}>{file.name} {completed.includes(id) && '· Submitted'}</li>)}</ul>}
       {!replacement && <fieldset className="space-y-3" disabled={locked}>
         {request ? <p className="text-xs">Entity · {request.entity_name}</p> : <label className="block text-xs font-medium">Entity
-          <select name="entity" className={field} required>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</select>
+          <select name="entity" className={field} required value={entityId} onChange={(event) => setEntityId(event.target.value)}>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</select>
         </label>}
-        <Category initial={request?.category ?? ''} />
+        <DocumentTypeFields key={entityId} types={types.filter((type) => type.entity_ids?.includes(entityId))}
+          initial={initialType} locked={!!initialType} collectExpiry />
         <div className="grid gap-3 sm:grid-cols-2"><Field label="Reporting period start" name="reporting_start" type="date" required defaultValue={request?.workspace_period_start ?? reportingEnd.slice(0, 8) + '01'} />
           <Field label="Reporting period end" name="reporting_end" type="date" required defaultValue={request?.workspace_period_end ?? reportingEnd} /></div>
         <label className="block text-xs font-medium">Description<textarea name="description" rows={3} className={field} maxLength={2000} /></label>
@@ -106,8 +125,8 @@ export function UploadModal({ workspace, entities, request, replacement, publish
   </Surface>
 }
 
-export function RequestModal({ workspace, engagements, onClose, onSaved }: {
-  workspace: string; engagements: Engagement[]; onClose: () => void; onSaved: () => void
+export function RequestModal({ workspace, engagements, types, onClose, onSaved }: {
+  workspace: string; engagements: Engagement[]; types: DocumentType[]; onClose: () => void; onSaved: () => void
 }) {
   const [engagementId, setEngagementId] = useState(engagements[0]?.id ?? '')
   const engagement = engagements.find((item) => item.id === engagementId)
@@ -120,7 +139,7 @@ export function RequestModal({ workspace, engagements, onClose, onSaved }: {
     requestId.current ||= crypto.randomUUID()
     void mutation.run(() => portal('workspaces/' + workspace + '/engagements/' + engagement.id + '/documents/requests', { data: {
       request_id: requestId.current, entity_id: text(values, 'entity'), title: text(values, 'title'),
-      category: text(values, 'category') || null, instructions: text(values, 'instructions'), deadline: text(values, 'deadline'),
+      selected_type: text(values, 'selected_type') || null, instructions: text(values, 'instructions'), deadline: text(values, 'deadline'),
       priority: text(values, 'priority'), repeat_monthly: values.has('repeat_monthly'),
     } }), onClose)
   }
@@ -135,7 +154,7 @@ export function RequestModal({ workspace, engagements, onClose, onSaved }: {
           {engagement?.entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
         </select></label>
       </div>
-      <Category />
+      <DocumentTypeFields types={types} />
       <div className="grid gap-3 sm:grid-cols-2"><Field name="deadline" type="date" label="Due date" required />
         <label className="block text-xs font-medium">Priority<select name="priority" className={field} defaultValue="medium">
           <option value="medium">Medium</option><option value="high">High</option><option value="low">Low</option>
@@ -198,9 +217,9 @@ export function RequestDrawer({ request, isClient, canUpload, onClose, onSaved, 
       await portal(path + '/comments', { data: { message, comment_id } })
       onSaved()
     }} />
-    {!isClient && !request.completed_at && <button className={primary} disabled={mutation.busy}
+    {!isClient && request.can_manage !== false && !request.completed_at && <button className={primary} disabled={mutation.busy}
       onClick={() => void mutation.run(() => portal(path + '/complete', { data: {} }))}>Complete request</button>}
-    {!isClient && !request.series_request_id && request.due_on && <button className={secondary} disabled={mutation.busy}
+    {!isClient && request.can_manage !== false && !request.series_request_id && request.due_on && <button className={secondary} disabled={mutation.busy}
       onClick={() => void mutation.run(() => portal(path + '/repeat', { data: { enabled: !request.repeat_monthly } }))}>
       {request.repeat_monthly ? 'Stop monthly repeat' : 'Repeat monthly'}
     </button>}
@@ -208,8 +227,8 @@ export function RequestDrawer({ request, isClient, canUpload, onClose, onSaved, 
   </Surface>
 }
 
-export function DocumentDrawer({ doc, onClose, onSaved, onReplace, canReplace }: {
-  doc: DocumentRecord; onClose: () => void; onSaved: () => void; onReplace: () => void; canReplace: boolean
+export function DocumentDrawer({ doc, types, onClose, onSaved, onReplace, canReplace }: {
+  doc: DocumentRecord; types: DocumentType[]; onClose: () => void; onSaved: () => void; onReplace: () => void; canReplace: boolean
 }) {
   const [timeline, setTimeline] = useState<Timeline | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -258,8 +277,8 @@ export function DocumentDrawer({ doc, onClose, onSaved, onReplace, canReplace }:
         onClick={() => void download(doc.version_id, doc.filename)}><Download size={15} /> Download</button>}
     </div>
     <div className="flex flex-wrap gap-2">
-      {doc.can_review && <><button className={primary} onClick={() => setReviewing('approved')}>Approve document</button>
-        <button className={secondary} onClick={() => setReviewing('rejected')}>Request changes</button></>}
+      {(doc.can_approve ?? doc.can_review) && <button className={primary} onClick={() => setReviewing('approved')}>Approve document</button>}
+      {doc.can_review && <button className={secondary} onClick={() => setReviewing('rejected')}>Request changes</button>}
       {canReplace && <button className={secondary} onClick={onReplace}>Upload new version</button>}
       {timeline?.can_edit && <button className={secondary} onClick={() => setEditing(!editing)}>{editing ? 'Cancel edit' : 'Edit details'}</button>}
     </div>
@@ -276,17 +295,20 @@ export function DocumentDrawer({ doc, onClose, onSaved, onReplace, canReplace }:
       event.preventDefault()
       const values = new FormData(event.currentTarget)
       void mutation.run(() => portal(details + '/metadata', { data: {
-        category: text(values, 'category'), description: text(values, 'description'),
+        category: doc.document_type_id ? null : doc.category, description: text(values, 'description'),
+        selected_type: text(values, 'selected_type') || null, expiry: text(values, 'expiry') || null, change_type: true,
         reporting_start: text(values, 'reporting_start'), reporting_end: text(values, 'reporting_end'),
       } }), () => setEditing(false))
     }}>
-      <Category initial={doc.category ?? ''} />
+      <DocumentTypeFields types={types.filter((type) => type.entity_ids?.includes(doc.entity_id))}
+        initial={existingType(doc)} expiry={doc.expires_on} locked={!!doc.type_locked} collectExpiry />
+      {!doc.document_type_id && doc.category && <p className="text-xs text-[#777770]">Existing category · {doc.category}</p>}
       <label className="block text-xs font-medium">Description<textarea name="description" className={field} maxLength={2000} defaultValue={doc.description ?? ''} /></label>
       <div className="grid gap-3 sm:grid-cols-2"><Field name="reporting_start" label="Reporting period start" type="date" required defaultValue={doc.period_start} />
         <Field name="reporting_end" label="Reporting period end" type="date" required defaultValue={doc.period_end} /></div>
       <button className={primary} disabled={mutation.busy}>Save details</button>
     </form> : <dl className="grid grid-cols-2 gap-4 rounded-lg border border-[#eeeeea] p-4">
-      {[['Client', doc.client], ['Entity', doc.entity_name], ['Category', doc.category ?? 'Uncategorized'],
+      {[['Client', doc.client], ['Entity', doc.entity_name], ['Document type', doc.category ?? 'Unclassified'], ['Expiry date', doc.expires_on ? formatDate(doc.expires_on) : ''],
         ['Period', formatDate(doc.period_start) + ' – ' + formatDate(doc.period_end)], ['Description', doc.description ?? '']].map(([label, value]) => <div key={label}>
         <dt className="text-[10px] uppercase tracking-wider text-[#777770]">{label}</dt><dd className="mt-1 break-words text-xs">{value || '—'}</dd>
       </div>)}

@@ -46,6 +46,7 @@ struct NewRequest {
     category: Option<String>,
     priority: Option<Priority>,
     repeat_monthly: Option<bool>,
+    selected_type: Option<Uuid>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -136,7 +137,7 @@ async fn create(
     let scope = path.scope(&supabase, &headers).await?;
     let _: bool = service_rpc(
         &supabase,
-        "create_document_request_with_details",
+        "create_typed_document_request",
         &WithScope { scope, body },
     )
     .await?;

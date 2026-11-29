@@ -224,7 +224,7 @@ export default function Page() {
   const dedicatedAdmin = identity.platformAdmin || identity.workspaces.some((item) => item.kind === 'firm' && item.roles.includes('firm_admin_it'))
   const canStore = isClient && !!workspace.roles.some((role) => role === 'client_owner' || role === 'client_admin_it')
   const canUpload = !!data?.uploadEntities.length
-  const engagements = data?.navigation.engagements.filter((item) => item.can_review_documents && item.entities.length) ?? []
+  const engagements = data?.requestEngagements ?? []
   const documents = data?.documents.filter((doc) => !engagementId || doc.scope.endsWith('/' + engagementId)) ?? []
   const requests = data?.requests ?? []
   const showUpload = canUpload ? () => setDialog({ type: 'upload' }) : undefined
@@ -274,7 +274,7 @@ export default function Page() {
           {navigation.filter((item) => (!isClient || item.client) && (item.id !== 'integrations' || canStore)).map(({ id, firm, client, icon: OriginalIcon }) => {
             const Icon = OriginalIcon
             const count = id === 'requests' ? requests.filter((request) => !request.completed_at).length
-              : id === 'documents' && !isClient ? documents.filter((doc) => doc.can_review).length : 0
+              : id === 'documents' && !isClient ? documents.filter((doc) => doc.can_review || doc.can_approve).length : 0
             return <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => navigate(id)}
               className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium ${view === id ? 'bg-[#eaf6e7] text-[#168708]' : 'text-[#62625d] hover:bg-[#f5f5f1]'}`}>
               <Icon size={17} strokeWidth={1.8} />{isClient ? client : firm}
@@ -381,7 +381,7 @@ export default function Page() {
       </main>
     </div>
 
-    {selectedDoc && <DocumentDrawer key={selectedDoc.key} doc={selectedDoc} onClose={close} onSaved={() => reload('Document updated.')}
+    {selectedDoc && <DocumentDrawer key={selectedDoc.key} doc={selectedDoc} types={data?.documentTypes ?? []} onClose={close} onSaved={() => reload('Document updated.')}
       canReplace={isClient && !!data?.uploadEntities.some((entity) => entity.id === selectedDoc.entity_id)}
       onReplace={() => setDialog({ type: 'upload', replacement: selectedDoc })} />}
     {selectedRequest && <RequestDrawer key={selectedRequest.id} request={selectedRequest} isClient={isClient} onClose={close}
@@ -392,9 +392,9 @@ export default function Page() {
         if (doc) showDocument(doc)
         else setToast('This attachment is unavailable in the current document view.')
       }} />}
-    {dialog?.type === 'upload' && data && <UploadModal workspace={workspaceId} entities={data.uploadEntities} request={dialog.request}
+    {dialog?.type === 'upload' && data && <UploadModal workspace={workspaceId} entities={data.uploadEntities} types={data.documentTypes} request={dialog.request}
       replacement={dialog.replacement} publishableKey={identity.publishableKey} onClose={close} onSaved={() => reload('Upload submitted for scanning.')} />}
-    {dialog?.type === 'create' && data && <RequestModal workspace={workspaceId} engagements={engagements} onClose={close} onSaved={() => reload('Document request created.')} />}
+    {dialog?.type === 'create' && data && <RequestModal workspace={workspaceId} engagements={engagements} types={data.documentTypes} onClose={close} onSaved={() => reload('Document request created.')} />}
     {dialog?.type === 'search' && <Surface title="Search results" eyebrow="Workspace" onClose={close}>
       <p className="break-words text-xs text-[#777770]">{search.trim()}</p>
       {!foundDocs.length && !foundRequests.length && !foundClients.length && <Empty>No matching records in this workspace.</Empty>}

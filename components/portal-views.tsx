@@ -16,7 +16,7 @@ function DocumentRows({ documents, onSelect }: { documents: DocumentRecord[]; on
     className="flex w-full items-center gap-3 px-5 py-4 text-left hover:bg-[#fafaf8]">
     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#f1f5ef] text-[#638d5e]"><FileText size={16} /></span>
     <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{doc.filename}</span>
-      <span className="mt-1 block text-[11px] text-[#777770]">{doc.client} · {doc.category ?? 'Uncategorized'} · {formatDate(doc.period_start)} – {formatDate(doc.period_end)} · v{doc.version_number}</span></span>
+      <span className="mt-1 block text-[11px] text-[#777770]">{doc.client} · {doc.category ?? 'Unclassified'} · {formatDate(doc.period_start)} – {formatDate(doc.period_end)} · v{doc.version_number}</span></span>
     <span className="hidden text-[11px] text-[#777770] sm:block">{formatSize(doc.size_bytes)}</span>
     <Status label={documentStatus(doc)} /><ArrowUpRight size={14} className="shrink-0 text-[#aaa9a0]" />
   </button>)}</div>
@@ -59,7 +59,7 @@ export function DocumentsView({ documents, isClient, search, onSearch, onSelect,
                 <span className="block text-[11px] font-normal text-[#777770]">v{doc.version_number} · {formatSize(doc.size_bytes)}</span></span>
             </button></td>
             <td className="px-3 py-4">{doc.client}</td>
-            <td className="px-3 py-4">{doc.category ?? 'Uncategorized'}<span className="block text-[11px] text-[#777770]">{formatDate(doc.period_start)} – {formatDate(doc.period_end)}</span></td>
+            <td className="px-3 py-4">{doc.category ?? 'Unclassified'}<span className="block text-[11px] text-[#777770]">{formatDate(doc.period_start)} – {formatDate(doc.period_end)}</span></td>
             <td className="px-3 py-4">{formatTime(doc.uploaded_at)}</td><td className="px-5 py-4"><Status label={documentStatus(doc)} /></td>
           </tr>)}</tbody>
         </table>

@@ -1,6 +1,6 @@
 export type WorkspaceRole = 'client_owner' | 'client_accountant' | 'client_admin_it' | 'firm_partner_owner' | 'firm_admin_it'
 export type Workspace = { id: string; name: string; kind: 'firm' | 'client'; roles: WorkspaceRole[] }
-export type Entity = { id: string; name: string }
+export type Entity = { id: string; name: string; can_create?: boolean }
 export type Engagement = { id: string; client_name: string; service_scope: string; can_review_documents: boolean; entities: Entity[] }
 export type Navigation = Workspace & { entities: Entity[]; engagements: Engagement[] }
 export type Identity = { email: string; publishableKey: string; workspaces: Workspace[]; platformAdmin: boolean }
@@ -45,6 +45,10 @@ export async function readIdentity(signal?: AbortSignal): Promise<Identity> {
   return { ...user, ...access, platformAdmin }
 }
 
+export type DocumentType = {
+  id: string; name: string; metadata: 'none' | 'period' | 'expiry'; firm_name?: string | null; entity_ids?: string[] | null
+}
+
 export type DocumentVersion = {
   document_id: string
   version_id: string
@@ -64,6 +68,11 @@ export type DocumentVersion = {
   reason: string | null
   reviewed_at: string | null
   can_review: boolean
+  can_approve?: boolean | null
+  document_type_id?: string | null
+  type_metadata?: DocumentType['metadata'] | null
+  expires_on?: string | null
+  type_locked?: boolean | null
 }
 
 export type DocumentRecord = DocumentVersion & { key: string; scope: string; client: string }
@@ -78,10 +87,13 @@ export type RequestRecord = {
   firm_name: string
   category: string | null
   due_on: string | null
+  document_type_id?: string | null
+  type_metadata?: DocumentType['metadata'] | null
   workspace_period_start?: string | null
   workspace_period_end?: string | null
   priority: 'high' | 'medium' | 'low'
   repeat_monthly: boolean
+  can_manage?: boolean
   series_request_id?: string | null
   instructions: string
   created_at: string
@@ -115,6 +127,8 @@ export type WorkspaceData = {
   documents: DocumentRecord[]
   requests: RequestRecord[]
   uploadEntities: Entity[]
+  requestEngagements: Engagement[]
+  documentTypes: DocumentType[]
   work: Work | null
 }
 
@@ -145,22 +159,28 @@ export async function readWorkspace(workspace: Workspace, signal: AbortSignal): 
     : navigation.engagements.filter((engagement) => engagement.can_review_documents)
       .map((engagement) => ({ path: root + '/engagements/' + engagement.id, client: engagement.client_name }))
 
-  const [results, uploadEntities, work] = await Promise.all([
+  const [results, uploadEntities, work, documentTypes] = await Promise.all([
     Promise.all(scopes.map(async ({ path, client }) => {
-      const [documents, { requests }] = await Promise.all([
+      const [documents, { requests, entities }] = await Promise.all([
         readDocuments(path, signal),
-        portal<{ requests: Omit<RequestRecord, 'scope'>[] }>(path + '/documents/requests', { signal }),
+        portal<{ requests: Omit<RequestRecord, 'scope'>[]; entities: Entity[] }>(path + '/documents/requests', { signal }),
       ])
       return {
+        path, entities,
         documents: documents.map((doc) => ({ ...doc, key: path + '/' + doc.document_id, scope: path, client })),
         requests: requests.map((request) => ({ ...request, scope: path, files: request.files ?? [] })),
       }
     })),
     clientContent ? portal<Entity[]>(root + '/documents/upload-entities', { signal }) : [],
     operational ? portal<Work>(root + '/work', { signal }) : null,
+    (clientContent || !isClient) ? portal<DocumentType[]>(root + '/documents/types', { signal }) : [],
   ])
   return {
-    navigation, uploadEntities, work,
+    navigation, uploadEntities, work, documentTypes,
+    requestEngagements: navigation.engagements.flatMap((engagement) => {
+      const entities = results.find((group) => group.path === root + '/engagements/' + engagement.id)?.entities ?? []
+      return entities.length ? [{ ...engagement, entities }] : []
+    }),
     documents: results.flatMap((group) => group.documents).sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at)),
     requests: results.flatMap((group) => group.requests).sort((a, b) => b.created_at.localeCompare(a.created_at)),
   }
@@ -224,7 +244,7 @@ export function saveBlob(blob: Blob, filename: string) {
 
 export function exportRegister(documents: DocumentRecord[]) {
   const rows = [
-    ['Document', 'Client', 'Entity', 'Category', 'Period start', 'Period end', 'Uploaded', 'Version', 'Status'],
+    ['Document', 'Client', 'Entity', 'Document type', 'Period start', 'Period end', 'Uploaded', 'Version', 'Status'],
     ...documents.map((doc) => [doc.filename, doc.client, doc.entity_name, doc.category ?? '', doc.period_start,
       doc.period_end, doc.uploaded_at, String(doc.version_number), documentStatus(doc)]),
   ]
@@ -244,7 +264,8 @@ const mimeTypes: Record<string, string> = {
 
 export type UploadTarget = {
   entity_id: string; reporting_start: string; reporting_end: string
-  category: string; description: string; linked_request_id: string | null
+  category: string | null; description: string; linked_request_id: string | null
+  selected_type: string | null; expiry: string | null
 } | { previous_version_id: string }
 
 export async function uploadFile(workspace: string, publishableKey: string, target: UploadTarget, file: File, requestId: string) {
