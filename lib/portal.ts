@@ -78,6 +78,8 @@ export type RequestRecord = {
   firm_name: string
   category: string | null
   due_on: string | null
+  workspace_period_start?: string | null
+  workspace_period_end?: string | null
   priority: 'high' | 'medium' | 'low'
   repeat_monthly: boolean
   series_request_id?: string | null
@@ -121,9 +123,15 @@ export type Timeline = {
   versions: {
     id: string; number: number; filename: string; uploaded_at: string; scan_status: string
     reviewed_at: string | null; decision: string | null; reason: string | null
+    uploaded_by?: string | null; reviewed_by?: string | null
   }[]
   comments: Comment[]
   edits: string[]
+  workspace_submissions?: Timeline['workspace_events']
+  workspace_events?: {
+    id: string; workspace_id: string; workspace_title: string; action: 'linked' | 'unlinked' | 'used' | 'recorded_output' | 'submitted'
+    at: string; actor: string | null; version: number; item: string
+  }[]
 }
 
 export async function readWorkspace(workspace: Workspace, signal: AbortSignal): Promise<WorkspaceData> {

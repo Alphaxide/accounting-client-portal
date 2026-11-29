@@ -60,6 +60,11 @@ pub(crate) fn router(supabase: Supabase) -> Router {
     Router::new()
         .route("/api/v1/access-admin", get(read).post(change))
         .route("/api/v1/access-admin/status", get(status))
+        .route("/api/v1/access-admin/onboard", axum::routing::post(onboard))
+        .route(
+            "/api/v1/workspaces/{workspace}/objectives",
+            get(read_objectives).post(change_objectives),
+        )
         .route(
             "/api/v1/workspaces/{workspace}/team",
             get(read_team).post(change_team),
@@ -97,6 +102,76 @@ async fn change(
     let token = bearer(&headers)?;
     supabase.verify_user(token).await?;
     apply_change(&supabase, token, "change_access_admin", None, change).await
+}
+
+async fn onboard(
+    State(supabase): State<Supabase>,
+    headers: HeaderMap,
+    Json(input): Json<Value>,
+) -> Result<impl IntoResponse, AdminError> {
+    let token = bearer(&headers)?;
+    supabase.verify_user(token).await?;
+    let validation = read_rpc(rpc(
+        &supabase,
+        token,
+        "check_client_onboarding",
+        &json!({ "input": input }),
+    )?)
+    .await?;
+    if validation["send_invite"] == true {
+        let email = validation["email"]
+            .as_str()
+            .ok_or_else(AdminError::unavailable)?;
+        // A competing request can create the account between validation and invitation.
+        if let Err(error) = send_invitation(&supabase, email).await {
+            let latest = read_rpc(rpc(
+                &supabase,
+                token,
+                "check_client_onboarding",
+                &json!({ "input": input }),
+            )?)
+            .await?;
+            if latest["send_invite"] != false {
+                return Err(error);
+            }
+        }
+    }
+    let result = read_rpc(rpc(
+        &supabase,
+        token,
+        "onboard_portal_client",
+        &json!({ "input": input }),
+    )?)
+    .await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
+}
+
+async fn read_objectives(
+    State(supabase): State<Supabase>,
+    Path(workspace): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, AdminError> {
+    let token = bearer(&headers)?;
+    supabase.verify_user(token).await?;
+    let request = supabase
+        .get("/rest/v1/rpc/read_objective_workspaces", token)?
+        .query(&[("workspace_id", workspace)]);
+    let data = read_rpc(request).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(data)))
+}
+
+async fn change_objectives(
+    State(supabase): State<Supabase>,
+    Path(workspace): Path<Uuid>,
+    headers: HeaderMap,
+    Json(change): Json<AccessChange>,
+) -> Result<impl IntoResponse, AdminError> {
+    let token = bearer(&headers)?;
+    supabase.verify_user(token).await?;
+    let data =
+        json!({ "workspace_id": workspace, "operation": change.operation, "input": change.input });
+    let result = read_rpc(rpc(&supabase, token, "change_objective_workspaces", &data)?).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
 }
 
 async fn read_team(
@@ -138,22 +213,12 @@ async fn apply_change(
     workspace: Option<Uuid>,
     change: AccessChange,
 ) -> Result<impl IntoResponse + use<>, AdminError> {
-    let url = supabase
-        .base_url
-        .join(&format!("/rest/v1/rpc/{rpc}"))
-        .map_err(|_| AdminError::unavailable())?;
     let invite = change.operation == "invite";
     let mut data = json!({ "operation": change.operation, "input": change.input });
     if let Some(workspace) = workspace {
         data["workspace_id"] = json!(workspace);
     }
-    let request = supabase
-        .client
-        .post(url)
-        .header("apikey", &supabase.publishable_key)
-        .bearer_auth(token)
-        .json(&data);
-    let result = read_rpc(request).await?;
+    let result = read_rpc(self::rpc(supabase, token, rpc, &data)?).await?;
     if invite && result["send_invite"] == true {
         let email = result["email"]
             .as_str()
@@ -161,6 +226,24 @@ async fn apply_change(
         send_invitation(supabase, email).await?;
     }
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
+}
+
+fn rpc(
+    supabase: &Supabase,
+    token: &str,
+    name: &str,
+    data: &Value,
+) -> Result<reqwest::RequestBuilder, AdminError> {
+    let url = supabase
+        .base_url
+        .join(&format!("/rest/v1/rpc/{name}"))
+        .map_err(|_| AdminError::unavailable())?;
+    Ok(supabase
+        .client
+        .post(url)
+        .header("apikey", &supabase.publishable_key)
+        .bearer_auth(token)
+        .json(data))
 }
 
 async fn read_rpc(request: reqwest::RequestBuilder) -> Result<Value, AdminError> {

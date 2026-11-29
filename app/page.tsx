@@ -1,10 +1,13 @@
 'use client'
 
 import { useEffect, useState, type FormEvent } from 'react'
+import Link from 'next/link'
+import { ObjectiveWorkspaces } from '@/components/objective-workspaces'
 import {
-  Bell, Building2, CalendarDays, ChartNoAxesColumn, CheckSquare, ChevronDown, CircleHelp, Cloud, Files,
+  Bell, Building2, CalendarDays, ChartNoAxesColumn, CheckSquare, ChevronDown, CircleHelp, ClipboardList, Cloud, Files,
   LayoutDashboard, Menu, MessageSquare, Plus, Search, Settings2, X,
 } from 'lucide-react'
+import { LoginScreen } from '@/components/portal-login'
 import { AdminView } from '@/components/portal-admin'
 import { MessagesView } from '@/components/portal-messages'
 import { CompanyDrawer } from '@/components/portal-company'
@@ -18,6 +21,7 @@ import {
 
 const navigation = [
   { id: 'overview', firm: 'Overview', client: 'My overview', icon: LayoutDashboard },
+  { id: 'workspaces', firm: 'Workspaces', client: '', icon: ClipboardList },
   { id: 'clients', firm: 'Clients', client: '', icon: Building2 },
   { id: 'documents', firm: 'Documents', client: 'My documents', icon: Files },
   { id: 'requests', firm: 'Requests', client: 'Document requests', icon: Files },
@@ -44,6 +48,7 @@ export default function Page() {
   const [workspaceError, setWorkspaceError] = useState('')
   const [view, setView] = useState<View>('overview')
   const [search, setSearch] = useState('')
+  const [objectiveId, setObjectiveId] = useState('')
   const [mobile, setMobile] = useState(false)
   const [profile, setProfile] = useState(false)
   const [notifications, setNotifications] = useState(false)
@@ -58,6 +63,21 @@ export default function Page() {
   const isClient = workspace?.kind === 'client'
   const readKey = identity && workspace ? 'ledgerly-read:' + identity.email + ':' + workspace.id : ''
 
+  function objectiveRoute(account: Identity) {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('view') !== 'workspaces') return
+    const firms = account.workspaces.filter((item) => item.kind === 'firm')
+    const saved = localStorage.getItem('ledgerly-workspace')
+    const firm = firms.find((item) => item.id === params.get('firm')) ?? firms.find((item) => item.id === saved) ?? firms[0]
+    if (!firm) return
+    return { firm, objective: params.get('objective') ?? '' }
+  }
+
+  function selectObjective(id: string) {
+    setObjectiveId(id)
+    window.history.replaceState(null, '', '/?' + new URLSearchParams({ view: 'workspaces', firm: workspaceId, ...(id ? { objective: id } : {}) }))
+  }
+
   useEffect(() => {
     setNotificationRead(readKey ? localStorage.getItem(readKey) ?? '' : '')
   }, [readKey])
@@ -67,8 +87,10 @@ export default function Page() {
     readIdentity(controller.signal).then((account) => {
       setIdentity(account)
       const saved = localStorage.getItem('ledgerly-workspace')
-      setWorkspaceId(account.workspaces.find((item) => item.id === saved)?.id ?? account.workspaces[0]?.id ?? '')
-      if (!account.workspaces.length && account.platformAdmin) setView('admin')
+      const route = objectiveRoute(account)
+      setWorkspaceId(route?.firm.id ?? account.workspaces.find((item) => item.id === saved)?.id ?? account.workspaces[0]?.id ?? '')
+      if (route) { setView('workspaces'); setObjectiveId(route.objective) }
+      else if (!account.workspaces.length && account.platformAdmin) setView('admin')
       setSessionError('')
     }).catch((error: Error) => {
       if (controller.signal.aborted) return
@@ -115,8 +137,14 @@ export default function Page() {
     await portal('sign-in', { data: { email, password, remember } })
     const account = await readIdentity()
     setIdentity(account)
-    const target = account.workspaces.find((item) => item.kind === kind) ?? account.workspaces[0]
+    const route = objectiveRoute(account)
+    const target = route?.firm ?? account.workspaces.find((item) => item.kind === kind) ?? account.workspaces[0]
     switchWorkspace(target?.id ?? '')
+    if (route) {
+      setView('workspaces')
+      setObjectiveId(route.objective)
+      window.history.replaceState(null, '', '/?' + new URLSearchParams({ view: 'workspaces', firm: route.firm.id, objective: route.objective }))
+    }
     if (!target && account.platformAdmin) setView('admin')
     setSessionError('')
   }
@@ -142,6 +170,8 @@ export default function Page() {
 
   function switchWorkspace(id: string) {
     setWorkspaceId(id)
+    setObjectiveId('')
+    if (new URLSearchParams(window.location.search).has('view')) window.history.replaceState(null, '', '/')
     if (id) localStorage.setItem('ledgerly-workspace', id)
     setWorkspaceError('')
     setCurrent(null)
@@ -156,6 +186,8 @@ export default function Page() {
   }
 
   function navigate(next: View) {
+    if (next === 'workspaces') selectObjective(objectiveId)
+    else if (new URLSearchParams(window.location.search).has('view')) window.history.replaceState(null, '', '/')
     setView(next)
     setMobile(false)
     setProfile(false)
@@ -189,6 +221,7 @@ export default function Page() {
     onRetry={() => { setSessionLoading(true); setSessionRevision((value) => value + 1) }} />
 
   const canManage = identity.platformAdmin || !!workspace?.roles.some((role) => role === 'client_admin_it' || role === 'firm_admin_it')
+  const dedicatedAdmin = identity.platformAdmin || identity.workspaces.some((item) => item.kind === 'firm' && item.roles.includes('firm_admin_it'))
   const canStore = isClient && !!workspace.roles.some((role) => role === 'client_owner' || role === 'client_admin_it')
   const canUpload = !!data?.uploadEntities.length
   const engagements = data?.navigation.engagements.filter((item) => item.can_review_documents && item.entities.length) ?? []
@@ -249,8 +282,11 @@ export default function Page() {
             </button>
           })}
         </>}
-        {(canManage || !workspace) && <p className="px-3 pb-2 pt-7 text-[10px] font-semibold uppercase tracking-wider text-[#777770]">Manage</p>}
-        {canManage && <button onClick={() => navigate('admin')} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium ${view === 'admin' ? 'bg-[#eaf6e7] text-[#168708]' : 'text-[#62625d] hover:bg-[#f5f5f1]'}`}>
+        {(canManage || dedicatedAdmin || !workspace) && <p className="px-3 pb-2 pt-7 text-[10px] font-semibold uppercase tracking-wider text-[#777770]">Manage</p>}
+        {dedicatedAdmin && <Link href="/admin" className="mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium text-[#62625d] hover:bg-[#f5f5f1]">
+          <Settings2 size={17} /> Admin dashboard
+        </Link>}
+        {canManage && (isClient || !dedicatedAdmin) && <button onClick={() => navigate('admin')} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium ${view === 'admin' ? 'bg-[#eaf6e7] text-[#168708]' : 'text-[#62625d] hover:bg-[#f5f5f1]'}`}>
           <Settings2 size={17} /> Admin settings
         </button>}
         <button onClick={() => { setDialog({ type: 'help' }); setMobile(false) }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium text-[#62625d] hover:bg-[#f5f5f1]">
@@ -315,7 +351,8 @@ export default function Page() {
             {showUpload && <button onClick={showUpload} className={primary}><Plus size={16} /> Upload documents</button>}
             {showCreate && <button onClick={showCreate} className={primary}><Plus size={16} /> New request</button>}
             {isClient && <button className={secondary} onClick={() => navigate('messages')}>Message accountant</button>}
-            {!isClient && canManage && view !== 'admin' && <button className={secondary} onClick={() => navigate('admin')}>Invite user</button>}
+            {!isClient && dedicatedAdmin && view !== 'admin' && <Link href="/admin" className={secondary}>Manage clients</Link>}
+            {!isClient && canManage && !dedicatedAdmin && view !== 'admin' && <button className={secondary} onClick={() => navigate('admin')}>Invite user</button>}
           </div>
         </div>
         {view === 'admin' && canManage ? <AdminView key={workspaceId} workspace={workspace} email={identity.email} platform={identity.platformAdmin} onSaved={() => reload()} />
@@ -325,6 +362,9 @@ export default function Page() {
                 : <Empty>Loading your workspace…</Empty>}
             </Panel> : <>
               {view === 'overview' && <Dashboard data={data} onNavigate={navigate} onSelect={showDocument} onTask={showTask} onUpload={showUpload} />}
+              {view === 'workspaces' && !isClient && <ObjectiveWorkspaces key={workspaceId} workspace={workspaceId}
+                documents={data.documents} requests={requests} revision={revision}
+                selected={objectiveId} onSelect={selectObjective} onDocument={showDocument} onRequest={showRequest} onSaved={() => reload()} />}
               {view === 'clients' && <ClientsView engagements={data.navigation.engagements} documents={data.documents} requests={requests}
                 onOpen={(id) => { setEngagementId(id); setSearch(''); navigate('documents') }} onCompany={(engagement) => setDialog({ type: 'company', engagement })} />}
               {view === 'documents' && <div className="space-y-3">
@@ -377,115 +417,6 @@ export default function Page() {
     {dialog?.type === 'task' && <TaskDrawer item={dialog.item} workspace={workspaceId} onClose={close} onSaved={() => reload('Task updated.')} />}
     {toast && <div role="status" className="fixed bottom-5 right-5 z-50 max-w-[360px] rounded-lg bg-[#282828] px-4 py-3 text-xs text-white shadow-xl">{toast}</div>}
   </div>
-}
-
-function LoginScreen({ onLogin, sessionError, onRetry }: {
-  onLogin: (email: string, password: string, remember: boolean, kind: 'firm' | 'client') => Promise<void>
-  sessionError: string; onRetry: () => void
-}) {
-  const [kind, setKind] = useState<'firm' | 'client'>('firm')
-  const [email, setEmail] = useState('')
-  const [step, setStep] = useState<'login' | 'email' | 'code' | 'password'>('login')
-  const [invite, setInvite] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-
-  useEffect(() => {
-    const mode = new URLSearchParams(window.location.search).get('mode')
-    if (mode === 'invite' || mode === 'recovery') {
-      setInvite(mode === 'invite')
-      setStep('code')
-    }
-  }, [])
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (busy) return
-    const data = new FormData(event.currentTarget)
-    const password = String(data.get('password') ?? '')
-    setBusy(true); setError(''); setNotice('')
-    try {
-      if (step === 'login') {
-        await onLogin(email, password, data.has('remember'), kind)
-      } else if (step === 'email') {
-        await portal('recover', { data: { email } })
-        setNotice('If the account exists, check your email for a recovery code.')
-        setStep('code')
-      } else if (step === 'code') {
-        await portal('verify-recovery', { data: { email, code: String(data.get('code') ?? ''), mode: invite ? 'invite' : 'recovery' } })
-        setStep('password')
-      } else {
-        if (password !== data.get('confirm')) throw new Error('The passwords must match.')
-        await portal('reset-password', { data: { password } })
-        setNotice('Password saved. You can now sign in.')
-        setStep('login')
-        window.history.replaceState(null, '', '/')
-      }
-    } catch (error) {
-      setError((error as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const tab = (active: boolean) => 'rounded-lg px-3 py-3 text-left text-xs font-semibold transition ' +
-    (active ? 'bg-white text-[#168708] shadow-sm' : 'text-[#777770]')
-  const heading = step === 'login' ? 'Sign in to Ledgerly' : invite ? 'Accept your invitation' : 'Reset your password'
-  const button = { login: 'Continue as ' + (kind === 'firm' ? 'accounting team' : 'business client'),
-    email: 'Send recovery code', code: 'Verify code', password: 'Save password' }[step]
-
-  return <main className="flex min-h-screen bg-[#f7f7f5] text-[#202124]">
-    <section className="hidden w-[46%] flex-col justify-between bg-[#173b1a] p-10 text-white lg:flex">
-      <div><div className="flex items-center gap-2.5"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#14a800] text-sm font-bold">L</span>
-        <span className="text-lg font-semibold tracking-[-0.04em]">ledgerly</span></div>
-        <div className="mt-28 max-w-md"><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#b7e4ae]">Secure client workspaces</p>
-          <h1 className="mt-5 text-5xl font-semibold leading-[1.05] tracking-[-0.06em]">Keep every filing, request, and deadline moving.</h1>
-          <p className="mt-6 text-sm leading-6 text-[#d5e7d2]">A shared document workspace built for accounting teams and the businesses they support.</p>
-        </div>
-      </div>
-    </section>
-    <section className="flex flex-1 items-center justify-center px-5 py-10 sm:px-10">
-      <div className="w-full max-w-[430px]">
-        <div className="mb-10 flex items-center gap-2.5 lg:hidden"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#14a800] text-sm font-bold text-white">L</span>
-          <span className="text-lg font-semibold tracking-[-0.04em]">ledgerly</span></div>
-        <div className="mb-8">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#168708]">Welcome back</p>
-          <h2 className="mt-2 text-3xl font-semibold tracking-[-0.05em]">{heading}</h2>
-          {step === 'login' && <p className="mt-2 text-sm text-[#777770]">Choose your workspace to continue.</p>}
-        </div>
-        {step === 'login' && <div className="mb-6 grid grid-cols-2 gap-2 rounded-xl bg-[#edede8] p-1">
-          <button onClick={() => setKind('firm')} aria-pressed={kind === 'firm'} className={tab(kind === 'firm')}>
-            <span className="block">Accounting team</span><span className="mt-1 block text-[10px] font-normal">Manage client work</span>
-          </button>
-          <button onClick={() => setKind('client')} aria-pressed={kind === 'client'} className={tab(kind === 'client')}>
-            <span className="block">Business client</span><span className="mt-1 block text-[10px] font-normal">Access your portal</span>
-          </button>
-        </div>}
-        {sessionError && <div className="mb-4 space-y-2"><Feedback>{sessionError}</Feedback><button className={secondary} onClick={onRetry}>Check session again</button></div>}
-        <form key={step} onSubmit={submit} className="space-y-4">
-          {step !== 'password' && <Field label="Work email" type="email" autoComplete="username" value={email} maxLength={254}
-            required onChange={(event) => setEmail(event.target.value)} />}
-          {(step === 'login' || step === 'password') && <Field label={step === 'password' ? 'New password' : 'Password'}
-            name="password" type="password" autoComplete={step === 'login' ? 'current-password' : 'new-password'} required minLength={step === 'password' ? 12 : undefined} />}
-          {step === 'password' && <Field label="Confirm password" name="confirm" type="password" autoComplete="new-password" required minLength={12} />}
-          {step === 'code' && <Field label={invite ? 'Invitation code' : 'Recovery code'} name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6,10}" required />}
-          {step === 'login' && <div className="flex items-center justify-between gap-2 text-xs">
-            <label className="flex items-center gap-2 text-[#777770]"><input name="remember" type="checkbox" defaultChecked className="accent-[#14a800]" /> Keep me signed in</label>
-            <button type="button" onClick={() => { setStep('email'); setInvite(false); setError('') }} className="font-semibold text-[#168708]">Forgot password?</button>
-          </div>}
-          <Feedback>{error}</Feedback>
-          {notice && <p role="status" className="text-xs text-[#168708]">{notice}</p>}
-          <button type="submit" disabled={busy} className="h-11 w-full rounded-lg bg-[#14a800] text-sm font-semibold text-white shadow-sm hover:bg-[#108e00] disabled:opacity-50">
-            {busy ? 'Please wait…' : button}
-          </button>
-          {step !== 'login' && <button type="button" className={secondary} onClick={() => {
-            setStep('login'); setInvite(false); setError(''); setNotice(''); window.history.replaceState(null, '', '/')
-          }}>Back to sign in</button>}
-        </form>
-      </div>
-    </section>
-  </main>
 }
 
 type PayePeriod = {

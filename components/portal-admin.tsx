@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ShieldCheck } from 'lucide-react'
 import { formatTime, portal, roleNames, type Workspace, type WorkspaceRole } from '@/lib/portal'
 import { Empty, Feedback, Field, Panel, Status, field, primary, secondary } from './portal-ui'
@@ -36,7 +36,7 @@ function Select({ name, label, values, optional = false }: { name: string; label
 }
 
 export function AdminView({ workspace, platform, email, onSaved }: {
-  workspace?: Workspace; platform: boolean; email: string; onSaved: () => void
+  workspace?: Workspace; platform: boolean; email: string; onSaved?: () => void
 }) {
   const [scope, setScope] = useState(platform ? 'platform' : 'workspace')
   const [operation, setOperation] = useState<Operation>('invite')
@@ -66,7 +66,7 @@ export function AdminView({ workspace, platform, email, onSaved }: {
       form?.reset()
       setNotice(action === 'invite' ? result.send_invite ? 'Invitation sent.' : 'The account already exists. You can grant a workspace role.' : 'Changes saved.')
       setCurrent({ path, data: await portal<Administration>(path) })
-      onSaved()
+      onSaved?.()
     } catch (error) {
       setError((error as Error).message)
     } finally {
@@ -115,6 +115,27 @@ export function AdminView({ workspace, platform, email, onSaved }: {
     </div>}
     <Feedback>{error}</Feedback>
     {notice && <p role="status" className="text-xs text-[#168708]">{notice}</p>}
+    {isPlatform && data && <ClientOnboarding firms={organisations.filter((item) => item.kind === 'firm')}
+      memberships={active} onSaved={() => {
+        void portal<Administration>(path).then((data) => setCurrent({ path, data })).catch((problem: Error) => setError(problem.message))
+        onSaved?.()
+      }} />}
+    {isPlatform && data && <Panel title="Clients">
+      {organisations.filter((item) => item.kind === 'client').map((client) => {
+        const owners = active.filter((member) => member.organisation_id === client.id && member.role === 'client_owner')
+        const clientEntities = entities.filter((entity) => entity.organisation_id === client.id)
+        const clientEngagements = engagements.filter((engagement) => engagement.client_organisation_id === client.id)
+        return <div key={client.id} className="space-y-1 border-t border-[#f1f1ed] px-5 py-3 text-xs">
+          <strong>{client.name}</strong>
+          {clientEntities.length > 0 && <p>{clientEntities.map((entity) => entity.name).join(', ')}</p>}
+          {owners.length > 0 && <p className="text-[#777770]">{owners.map((owner) => owner.email).join(', ')}</p>}
+          {clientEngagements.map((engagement) => <p key={engagement.id}>
+            {organisationName(engagement.firm_organisation_id)} · {engagement.service_scope} · <Status label={engagement.status} />
+          </p>)}
+        </div>
+      })}
+      {!organisations.some((item) => item.kind === 'client') && <Empty>No clients yet.</Empty>}
+    </Panel>}
     <Panel title={isPlatform ? 'Access management' : 'Workspace team'} detail={isPlatform ? 'Manage workspaces, memberships, scopes, and assignments.' : workspace?.name}>
       {!data ? !error && <Empty>Loading access records…</Empty> : <form onSubmit={save} className="space-y-4 p-5" key={path}>
         <label className="block text-xs font-medium">Action<select className={field} value={operation} onChange={(event) => { setOperation(event.target.value as Operation); setNotice('') }}>
@@ -182,4 +203,59 @@ export function AdminView({ workspace, platform, email, onSaved }: {
       </li>)}</ul>
     </Panel>}
   </div>
+}
+
+function ClientOnboarding({ firms, memberships, onSaved }: {
+  firms: NonNullable<Administration['organisations']>; memberships: Membership[]; onSaved: () => void
+}) {
+  const [firmId, setFirmId] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const run = useRef<{ id: string; values: string } | null>(null)
+  const partners = memberships.filter((member) => member.organisation_id === firmId && member.role === 'firm_partner_owner')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    const form = event.currentTarget
+    const data = Object.fromEntries(new FormData(form))
+    const values = JSON.stringify(data)
+    if (run.current?.values !== values) run.current = { id: crypto.randomUUID(), values }
+    setBusy(true); setNotice(''); setError('')
+    try {
+      await portal('access-admin/onboard', { data: { ...data, id: run.current.id } })
+      setNotice(String(data.client_name) + ' is ready. The assigned partner can now open a workspace.')
+      form.reset()
+      setFirmId('')
+      run.current = null
+      onSaved()
+    } catch (problem) {
+      setError((problem as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <Panel title="Onboard a client" detail="Create the client and legal entity, invite the client owner, and assign a firm partner.">
+    {!firms.length ? <Empty>Create a firm and grant its partner access to get started.</Empty> :
+      <form onSubmit={submit} className="space-y-4 p-5">
+        <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
+          <Field name="client_name" label="Client name" required maxLength={160} />
+          <Field name="entity_name" label="Legal entity name" required maxLength={160} />
+          <Field name="email" label="Client owner email" type="email" required maxLength={254} />
+          <label className="block text-xs font-medium">Firm
+            <select name="firm_id" required className={field} value={firmId} onChange={(event) => setFirmId(event.target.value)}>
+              <option value="">Choose a firm</option>{firms.map((firm) => <option key={firm.id} value={firm.id}>{firm.name}</option>)}
+            </select>
+          </label>
+          <Select key={firmId} name="partner_id" label="Assigned partner" values={partners.map((partner) => [partner.user_id, partner.email])} />
+          <Field name="service_scope" label="Service scope" required maxLength={500} placeholder="Payroll and tax filings" />
+        </fieldset>
+        {firmId && !partners.length && <p className="text-xs text-[#777770]">Grant a partner role for this firm in Access management first.</p>}
+        <Feedback>{error}</Feedback>
+        {notice && <p role="status" className="text-xs text-[#168708]">{notice}</p>}
+        <button className={primary} disabled={busy || !partners.length}>{busy ? 'Setting up client…' : 'Set up client'}</button>
+      </form>}
+  </Panel>
 }

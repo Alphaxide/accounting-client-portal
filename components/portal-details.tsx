@@ -95,8 +95,8 @@ export function UploadModal({ workspace, entities, request, replacement, publish
           <select name="entity" className={field} required>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</select>
         </label>}
         <Category initial={request?.category ?? ''} />
-        <div className="grid gap-3 sm:grid-cols-2"><Field label="Reporting period start" name="reporting_start" type="date" required defaultValue={reportingEnd.slice(0, 8) + '01'} />
-          <Field label="Reporting period end" name="reporting_end" type="date" required defaultValue={reportingEnd} /></div>
+        <div className="grid gap-3 sm:grid-cols-2"><Field label="Reporting period start" name="reporting_start" type="date" required defaultValue={request?.workspace_period_start ?? reportingEnd.slice(0, 8) + '01'} />
+          <Field label="Reporting period end" name="reporting_end" type="date" required defaultValue={request?.workspace_period_end ?? reportingEnd} /></div>
         <label className="block text-xs font-medium">Description<textarea name="description" rows={3} className={field} maxLength={2000} /></label>
       </fieldset>}
       <Feedback>{mutation.error}</Feedback>
@@ -220,6 +220,10 @@ export function DocumentDrawer({ doc, onClose, onSaved, onReplace, canReplace }:
   const mutation = useMutation(() => { setRevision((value) => value + 1); onSaved() })
   const path = doc.scope + '/documents/'
   const details = path + doc.document_id
+  const firmId = doc.scope.includes('/engagements/') ? doc.scope.split('/')[1] : ''
+  const workspaceEvents = [...(timeline?.workspace_events ?? []), ...(timeline?.workspace_submissions ?? [])]
+    .sort((a, b) => b.at.localeCompare(a.at))
+  const workspaceActions = { linked: 'Linked to', unlinked: 'Removed from', used: 'Used to complete', recorded_output: 'Recorded as output for', submitted: 'Submitted for' }
   useEffect(() => {
     const controller = new AbortController()
     portal<Timeline>(details + '/timeline', { signal: controller.signal }).then((value) => {
@@ -296,10 +300,15 @@ export function DocumentDrawer({ doc, onClose, onSaved, onReplace, canReplace }:
           {version.scan_status === 'clean' && <button className="ml-auto text-[#168708]" disabled={downloading}
             onClick={() => void download(version.id, version.filename)} aria-label={'Download version ' + version.number}><Download size={15} /></button>}
         </div>
-        <p className="mt-1">{version.filename} · Uploaded {formatTime(version.uploaded_at)}</p>
+        <p className="mt-1">{version.filename} · Uploaded {formatTime(version.uploaded_at)}{version.uploaded_by && ' by ' + version.uploaded_by}</p>
         <p className="mt-1 capitalize text-[#777770]">Scan · {version.scan_status}</p>
-        {version.reviewed_at && <p className="mt-1">Reviewed {formatTime(version.reviewed_at)} · {version.decision}</p>}
+        {version.reviewed_at && <p className="mt-1">Reviewed {formatTime(version.reviewed_at)}{version.reviewed_by && ' by ' + version.reviewed_by} · {version.decision}</p>}
         {version.reason && <p className="mt-1 whitespace-pre-wrap">{version.reason}</p>}
+      </div>)}
+      {workspaceEvents.map((event) => <div className="rounded-lg bg-[#f7f7f4] p-3 text-xs" key={event.id}>
+        <p>Version {event.version} · {workspaceActions[event.action]} {firmId ? <a className="font-semibold text-[#168708]"
+          href={'/?' + new URLSearchParams({ view: 'workspaces', objective: event.workspace_id, firm: firmId })}>{event.workspace_title}</a> : event.workspace_title}</p>
+        <p className="mt-1 text-[#777770]">{event.item} · {formatTime(event.at)}{event.actor && ' · ' + event.actor}</p>
       </div>)}
       {timeline?.edits.map((edit, index) => <p className="rounded-lg bg-[#f7f7f4] p-3 text-xs" key={edit + index}>Details edited · {formatTime(edit)}</p>)}
     </section>

@@ -8,7 +8,7 @@ import {
 } from '@/lib/portal'
 import { Empty, Feedback, Field, Panel, Stat, Status, field, panel, primary, secondary } from './portal-ui'
 
-export type View = 'overview' | 'clients' | 'documents' | 'requests' | 'tasks' | 'reports' | 'messages' | 'integrations' | 'admin'
+export type View = 'overview' | 'workspaces' | 'clients' | 'documents' | 'requests' | 'tasks' | 'reports' | 'messages' | 'integrations' | 'admin'
 
 function DocumentRows({ documents, onSelect }: { documents: DocumentRecord[]; onSelect: (doc: DocumentRecord) => void }) {
   if (!documents.length) return <Empty>No documents match these filters.</Empty>

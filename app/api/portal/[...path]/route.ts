@@ -8,7 +8,7 @@ const cookieOptions = { httpOnly: true, sameSite: 'lax', secure: process.env.NOD
 const noStore = { 'Cache-Control': 'no-store' }
 const authFailures = [400, 401, 403, 422]
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
-const portalPath = new RegExp(`^(?:access-admin(?:/status)?|workspaces(?:/${uuid}(?:/work|/team|/paye(?:/${uuid})?|/document-storage|(?:/engagements/${uuid})?/company-profile|(?:/engagements/${uuid})?/conversations(?:/${uuid})?|(?:/engagements/${uuid})?/documents(?:/upload-entities|/uploads(?:/${uuid}/complete)?|/${uuid}/(?:download|metadata|review|replacements|timeline|comments)|/requests(?:/${uuid}/(?:comments|complete|repeat))?)?)?)?)$`, 'i')
+const portalPath = new RegExp(`^(?:access-admin(?:/status|/onboard)?|workspaces(?:/${uuid}(?:/work|/team|/objectives|/paye(?:/${uuid})?|/document-storage|(?:/engagements/${uuid})?/company-profile|(?:/engagements/${uuid})?/conversations(?:/${uuid})?|(?:/engagements/${uuid})?/documents(?:/upload-entities|/uploads(?:/${uuid}/complete)?|/${uuid}/(?:download|metadata|review|replacements|timeline|comments)|/requests(?:/${uuid}/(?:comments|complete|repeat))?)?)?)?)$`, 'i')
 
 type Session = { access_token: string; refresh_token: string; expires_in: number }
 
@@ -87,10 +87,10 @@ function fromSameOrigin(request: NextRequest) {
   return new URL(origin).host === request.headers.get('host')
 }
 
-async function rust(path: string, request: NextRequest, token: string, payload?: object) {
+async function rust(path: string, request: NextRequest, token: string, payload?: object, method = request.method) {
   const base = (process.env.LEDGERLY_API_BASE_URL ?? 'http://127.0.0.1:8080/api/v1').replace(/\/$/, '')
   return fetch(base + '/' + path + request.nextUrl.search, {
-    method: request.method, body: payload && JSON.stringify(payload), redirect: 'error', cache: 'no-store',
+    method, body: payload && JSON.stringify(payload), redirect: 'error', cache: 'no-store',
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(path.endsWith('/download') ? 60_000 : 15_000),
   })
@@ -148,12 +148,25 @@ async function identity(path: string, request: NextRequest) {
   const data = await body(request)
   const email = typeof data.email === 'string' ? data.email.trim() : ''
   const password = typeof data.password === 'string' ? data.password : ''
-  if (path === 'sign-in') {
+  if (path === 'sign-in' || path === 'admin-sign-in') {
     if (!email || !password || email.length > 254) return failure('Enter your email and password.', 400)
     const response = await auth('token?grant_type=password', { email, password })
     if (authFailures.includes(response.status)) return failure('Check your email and password.', 400)
     if (!response.ok) return relay(response)
-    return storeSession(json({}), await readSession(response), data.remember === true)
+    const session = await readSession(response)
+    if (path === 'admin-sign-in') {
+      const [platform, memberships] = await Promise.all([
+        rust('access-admin/status', request, session.access_token, undefined, 'GET'),
+        rust('workspaces', request, session.access_token, undefined, 'GET'),
+      ])
+      if (!platform.ok || !memberships.ok) return failure('Could not verify administrator access.', 502)
+      const workspaces = (await memberships.json()).workspaces
+      if (await platform.json() !== true && !workspaces.some((workspace: { kind: string; roles: string[] }) =>
+        workspace.kind === 'firm' && workspace.roles.includes('firm_admin_it'))) {
+        return failure('This account does not have administrator access.', 403)
+      }
+    }
+    return storeSession(json({}), session, data.remember === true)
   }
   if (path === 'sign-out') {
     const response = await authenticated(request, async (token) => {
@@ -190,7 +203,7 @@ async function route(request: NextRequest, context: { params: Promise<{ path: st
   try {
     if (request.method !== 'GET' && !fromSameOrigin(request)) return failure('Request origin denied.', 403)
     const path = (await context.params).path.join('/')
-    if (['session', 'sign-in', 'sign-out', 'recover', 'verify-recovery', 'reset-password'].includes(path)) {
+    if (['session', 'sign-in', 'admin-sign-in', 'sign-out', 'recover', 'verify-recovery', 'reset-password'].includes(path)) {
       return await identity(path, request)
     }
     if (!portalPath.test(path)) return failure('Endpoint unavailable.', 404)
