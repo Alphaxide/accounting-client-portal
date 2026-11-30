@@ -12,7 +12,7 @@ import { AdminView } from '@/components/portal-admin'
 import { MessagesView } from '@/components/portal-messages'
 import { CompanyDrawer } from '@/components/portal-company'
 import { DocumentDrawer, RequestDrawer, RequestModal, UploadModal } from '@/components/portal-details'
-import { ClientsView, Dashboard, DocumentsView, FirmPortfolioView, IntegrationsView, ReportsView, RequestsView, TasksView, type View } from '@/components/portal-views'
+import { ClientsView, Dashboard, DocumentsView, FirmBusinessOverview, FirmPortfolioView, IntegrationsView, ReportsView, RequestsView, TasksView, type View } from '@/components/portal-views'
 import { Empty, Feedback, Field, Panel, Surface, field, panel, primary, secondary } from '@/components/portal-ui'
 import {
   documentStatus, formatDate, formatTime, portal, PortalError, readIdentity, readWorkspace, roleNames, todayInNairobi,
@@ -193,15 +193,15 @@ export default function Page() {
     setMobile(false)
     setProfile(false)
     setNotifications(false)
-    if (next === 'overview' || next === 'clients') setEngagementId('')
+    if (next === 'clients') setEngagementId('')
     if (next === 'requests' || next === 'documents') reload()
   }
 
-  function openBusiness(engagement: string, next: 'documents' | 'requests' | 'tasks' | 'messages' | 'workspaces') {
+  function openBusiness(engagement: string) {
     setEngagementId(engagement)
     setObjectiveId('')
     setSearch('')
-    setView(next)
+    setView('overview')
     setMobile(false)
   }
 
@@ -241,7 +241,7 @@ export default function Page() {
   const selectedDoc = dialog?.type === 'document' ? data?.documents.find((doc) => doc.key === dialog.key) : undefined
   const selectedRequest = dialog?.type === 'request' ? requests.find((request) => request.id === dialog.id) : undefined
   const activeLabel = navigation.find((item) => item.id === view)
-  const title = view === 'admin' ? 'Admin settings' : view === 'overview' ? (workspace?.name ?? 'Workspace')
+  const title = view === 'admin' ? 'Admin settings' : view === 'overview' ? (selectedEngagement?.client_name ?? workspace?.name ?? 'Workspace')
     : `${(isClient ? activeLabel?.client : activeLabel?.firm) || 'Workspace'}${selectedEngagement ? ' · ' + selectedEngagement.client_name : ''}`
   const today = data?.work?.today ?? todayInNairobi()
   const requiresBusiness = !!isFirm && ['documents', 'requests', 'tasks', 'messages', 'workspaces'].includes(view) && !engagementId
@@ -388,12 +388,16 @@ export default function Page() {
               {workspaceError ? <div className="space-y-3 p-5"><Feedback>{workspaceError}</Feedback><button className={secondary} onClick={() => reload()}>Retry</button></div>
                 : <Empty>Loading your workspace…</Empty>}
             </Panel> : requiresBusiness ? firmPortfolio : <>
-              {view === 'overview' && (isFirm ? firmPortfolio : <Dashboard data={data} onNavigate={navigate} onSelect={showDocument} onTask={showTask} onUpload={showUpload} />)}
+              {view === 'overview' && (isFirm ? selectedEngagement
+                ? <FirmBusinessOverview key={engagementId} workspace={workspaceId} engagementId={engagementId} clientName={selectedEngagement.client_name}
+                  documents={documents} requests={requests} today={today} revision={revision} onDocument={showDocument} onRequest={showRequest} onTask={showTask} />
+                : firmPortfolio
+                : <Dashboard data={data} onNavigate={navigate} onSelect={showDocument} onTask={showTask} onUpload={showUpload} />)}
               {view === 'workspaces' && !isClient && <ObjectiveWorkspaces key={workspaceId + engagementId} workspace={workspaceId}
                 selectedEngagement={isFirm ? engagementId : undefined} documents={documents} requests={requests} revision={revision}
                 selected={objectiveId} onSelect={selectObjective} onDocument={showDocument} onRequest={showRequest} onSaved={() => reload()} />}
-              {view === 'clients' && <ClientsView engagements={data.navigation.engagements} documents={data.documents} requests={requests}
-                onOpen={(id) => { setEngagementId(id); setSearch(''); navigate('documents') }} onCompany={(engagement) => setDialog({ type: 'company', engagement })} />}
+              {view === 'clients' && <ClientsView engagements={data.navigation.engagements} documents={data.documents} requests={data.requests}
+                onOpen={(id) => { setEngagementId(id); setSearch(''); navigate('overview') }} />}
               {view === 'documents' && <div className="space-y-3">
                 {engagementId && <button className={secondary} onClick={() => setEngagementId('')}>Show all assigned clients</button>}
                 <DocumentsView key={workspaceId} documents={documents} isClient={isClient} onSelect={showDocument} onUpload={showUpload} search={search} onSearch={setSearch} />

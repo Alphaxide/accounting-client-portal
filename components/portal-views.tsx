@@ -108,8 +108,8 @@ export function RequestsView({ requests, today, onSelect, onCreate, onlyMessages
   </div>
 }
 
-export function ClientsView({ engagements, documents, requests, onOpen, onCompany }: {
-  engagements: Engagement[]; documents: DocumentRecord[]; requests: RequestRecord[]; onOpen: (id: string) => void; onCompany: (id: string) => void
+export function ClientsView({ engagements, documents, requests, onOpen }: {
+  engagements: Engagement[]; documents: DocumentRecord[]; requests: RequestRecord[]; onOpen: (id: string) => void
 }) {
   return <div className="space-y-5">
     <div className="grid gap-4 sm:grid-cols-3">
@@ -122,23 +122,23 @@ export function ClientsView({ engagements, documents, requests, onOpen, onCompan
       const clientDocs = documents.filter((doc) => doc.scope.endsWith('/' + engagement.id))
       const clientRequests = requests.filter((request) => request.scope.endsWith('/' + engagement.id))
       const completion = percent(clientDocs.filter((doc) => doc.decision === 'approved').length, clientDocs.length)
-      return <article key={engagement.id} className={panel + ' p-5'}>
+      return <button type="button" key={engagement.id} onClick={() => onOpen(engagement.id)}
+        className={panel + ' w-full p-5 text-left transition hover:border-[#b7d9b1] hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-[#8bcf7e]'}>
         <div className="flex items-start gap-3"><Building2 size={20} className="mt-1 text-[#669e60]" />
           <div><h2 className="text-sm font-semibold">{engagement.client_name}</h2><p className="mt-1 text-xs text-[#777770]">{engagement.service_scope}</p></div></div>
         <p className="mt-4 text-xs">{engagement.entities.map((entity) => entity.name).join(' · ')}</p>
         <p className="mt-3 text-xs text-[#777770]">{clientDocs.length} documents · {clientRequests.filter((request) => !request.completed_at).length} open requests</p>
         <div className="mt-4 flex justify-between gap-2 text-xs"><span>Document completion</span><strong>{completion}%</strong></div>
         <progress className="mt-2 h-1.5 w-full accent-[#14a800]" max={100} value={completion} />
-        <button className={secondary + ' mr-2 mt-4'} onClick={() => onCompany(engagement.id)}>Company profile</button>
-        {engagement.can_review_documents && <button className={secondary + ' mt-4'} onClick={() => onOpen(engagement.id)}>Open documents <ArrowUpRight size={14} /></button>}
-      </article>
+        <p className="mt-4 text-[11px] font-semibold text-[#168708]">Open business workspace <ArrowUpRight size={13} className="ml-1 inline" /></p>
+      </button>
     })}</div>
   </div>
 }
 
 export function FirmPortfolioView({ engagements, documents, requests, work, onOpen }: {
   engagements: Engagement[]; documents: DocumentRecord[]; requests: RequestRecord[]; work: Work | null
-  onOpen: (engagement: string, view: 'documents' | 'requests' | 'tasks' | 'messages' | 'workspaces') => void
+  onOpen: (engagement: string) => void
 }) {
   const openRequests = requests.filter((request) => !request.completed_at)
   const portfolio = new Map((work?.portfolio ?? []).map((item) => [item.client_id, item]))
@@ -155,7 +155,8 @@ export function FirmPortfolioView({ engagements, documents, requests, work, onOp
           const clientDocuments = documents.filter((doc) => doc.scope.endsWith('/' + engagement.id))
           const clientRequests = requests.filter((request) => request.scope.endsWith('/' + engagement.id))
           const tasks = portfolio.get(engagement.client_id)
-          return <article key={engagement.id} className={panel + ' p-5'}>
+          return <button type="button" key={engagement.id} onClick={() => onOpen(engagement.id)}
+            className={panel + ' w-full p-5 text-left transition hover:border-[#b7d9b1] hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-[#8bcf7e]'}>
             <div className="flex items-start gap-3"><Building2 size={19} className="mt-0.5 text-[#669e60]" />
               <div className="min-w-0"><h2 className="truncate text-sm font-semibold">{engagement.client_name}</h2>
                 <p className="mt-1 line-clamp-2 text-xs text-[#777770]">{engagement.service_scope}</p></div></div>
@@ -166,17 +167,66 @@ export function FirmPortfolioView({ engagements, documents, requests, work, onOp
               <span>{tasks?.active ?? 0} pending tasks</span>
               <span>{tasks?.overdue ?? 0} overdue</span>
             </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button className={secondary} onClick={() => onOpen(engagement.id, 'documents')}>Documents</button>
-              <button className={secondary} onClick={() => onOpen(engagement.id, 'requests')}>Requests</button>
-              <button className={secondary} onClick={() => onOpen(engagement.id, 'messages')}>Messages</button>
-              <button className={secondary} onClick={() => onOpen(engagement.id, 'workspaces')}>Workspaces</button>
-              <button className={primary} onClick={() => onOpen(engagement.id, 'tasks')}>Tasks</button>
-            </div>
-          </article>
+            <p className="mt-4 text-[11px] font-semibold text-[#168708]">Open business workspace <ArrowUpRight size={13} className="ml-1 inline" /></p>
+          </button>
         })}
       </div>}
     </Panel>
+  </div>
+}
+
+export function FirmBusinessOverview({ workspace, engagementId, clientName, documents, requests, today, revision, onDocument, onRequest, onTask }: {
+  workspace: string; engagementId: string; clientName: string; documents: DocumentRecord[]; requests: RequestRecord[]
+  today: string; revision: number; onDocument: (doc: DocumentRecord) => void; onRequest: (request: RequestRecord) => void
+  onTask: (item: WorkItem) => void
+}) {
+  const [work, setWork] = useState<Work | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    const filters = new URLSearchParams({ view_name: 'dashboard', engagement_id: engagementId })
+    setWork(null)
+    setError('')
+    portal<Work>('workspaces/' + workspace + '/work?' + filters, { signal: controller.signal })
+      .then(setWork)
+      .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message) })
+    return () => controller.abort()
+  }, [workspace, engagementId, revision])
+
+  const openRequests = requests.filter((request) => !request.completed_at)
+  return <div className="space-y-5">
+    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <Stat label="Documents" value={documents.length} icon={Files} />
+      <Stat label="Open requests" value={openRequests.length} icon={CalendarDays} />
+      <Stat label="Pending tasks" value={work?.counts.active ?? '…'} icon={Clock3} />
+      <Stat label="Overdue tasks" value={work?.counts.overdue ?? '…'} icon={AlertTriangle} />
+    </div>
+    <Feedback>{error}</Feedback>
+    <div className="grid items-start gap-5 xl:grid-cols-2">
+      <Panel title="Business documents" detail={`${documents.length} uploaded records`}>
+        <DocumentRows documents={documents} onSelect={onDocument} />
+      </Panel>
+      <Panel title="Business requests" detail={`${openRequests.length} open · ${requests.length - openRequests.length} completed`}>
+        {!requests.length ? <Empty>No requests for this business.</Empty> : <div className="divide-y divide-[#f1f1ed]">
+          {requests.map((request) => <button key={request.id} onClick={() => onRequest(request)} className="flex w-full items-center gap-3 px-5 py-4 text-left hover:bg-[#fafaf8]">
+            <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{request.title}</span>
+              <span className="mt-1 block text-[11px] text-[#777770]">{request.entity_name} · due {formatDate(request.due_on)}</span></span>
+            <Status label={requestStatus(request, today)} />
+          </button>)}
+        </div>}
+      </Panel>
+      <Panel title="Upcoming business tasks" detail={work ? `${work.counts.active} pending · ${work.counts.completed} completed` : 'Loading business tasks…'}>
+        {work ? <WorkRows items={work.items} onTask={onTask} /> : !error && <Empty>Loading business tasks…</Empty>}
+      </Panel>
+      <Panel title="Business at a glance" detail={clientName}>
+        <div className="grid grid-cols-2 gap-4 p-5 text-xs">
+          <div><p className="text-[#777770]">Uploaded documents</p><p className="mt-1 text-lg font-semibold">{documents.length}</p></div>
+          <div><p className="text-[#777770]">Reviewed documents</p><p className="mt-1 text-lg font-semibold">{documents.filter((doc) => !!doc.decision).length}</p></div>
+          <div><p className="text-[#777770]">Open requests</p><p className="mt-1 text-lg font-semibold">{openRequests.length}</p></div>
+          <div><p className="text-[#777770]">Completed requests</p><p className="mt-1 text-lg font-semibold">{requests.length - openRequests.length}</p></div>
+        </div>
+      </Panel>
+    </div>
   </div>
 }
 
