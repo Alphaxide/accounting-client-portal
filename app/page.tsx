@@ -12,7 +12,7 @@ import { AdminView } from '@/components/portal-admin'
 import { MessagesView } from '@/components/portal-messages'
 import { CompanyDrawer } from '@/components/portal-company'
 import { DocumentDrawer, RequestDrawer, RequestModal, UploadModal } from '@/components/portal-details'
-import { ClientsView, Dashboard, DocumentsView, FirmBusinessOverview, FirmPortfolioView, IntegrationsView, ReportsView, RequestsView, TasksView, type View } from '@/components/portal-views'
+import { ClientsView, Dashboard, DocumentsView, FirmBusinessDirectory, FirmBusinessOverview, FirmPortfolioView, IntegrationsView, ReportsView, RequestsView, TasksView, type View } from '@/components/portal-views'
 import { Empty, Feedback, Field, Panel, Surface, field, panel, primary, secondary } from '@/components/portal-ui'
 import {
   documentStatus, formatDate, formatTime, portal, PortalError, readIdentity, readWorkspace, roleNames, todayInNairobi,
@@ -197,11 +197,11 @@ export default function Page() {
     if (next === 'requests' || next === 'documents') reload()
   }
 
-  function openBusiness(engagement: string) {
+  function openBusiness(engagement: string, next: View = 'overview') {
     setEngagementId(engagement)
     setObjectiveId('')
     setSearch('')
-    setView('overview')
+    setView(next)
     setMobile(false)
   }
 
@@ -244,9 +244,14 @@ export default function Page() {
   const title = view === 'admin' ? 'Admin settings' : view === 'overview' ? (selectedEngagement?.client_name ?? workspace?.name ?? 'Workspace')
     : `${(isClient ? activeLabel?.client : activeLabel?.firm) || 'Workspace'}${selectedEngagement ? ' · ' + selectedEngagement.client_name : ''}`
   const today = data?.work?.today ?? todayInNairobi()
-  const requiresBusiness = !!isFirm && ['documents', 'requests', 'tasks', 'messages', 'workspaces'].includes(view) && !engagementId
+  const requiresBusiness = !!isFirm && ['clients', 'documents', 'requests', 'tasks', 'messages', 'workspaces', 'reports'].includes(view) && !engagementId
   const firmPortfolio = <FirmPortfolioView engagements={data?.navigation.engagements ?? []}
-    documents={data?.documents ?? []} requests={data?.requests ?? []} work={data?.work ?? null} onOpen={openBusiness} />
+    documents={data?.documents ?? []} requests={data?.requests ?? []} work={data?.work ?? null} onOpen={(id) => openBusiness(id, 'overview')} />
+  const firmDirectory = <FirmBusinessDirectory section={view} engagements={data?.navigation.engagements ?? []}
+    documents={data?.documents ?? []} requests={data?.requests ?? []} work={data?.work ?? null} today={todayInNairobi()} onOpen={openBusiness} />
+  const sidebarNavigation = isFirm && selectedEngagement
+    ? navigation.filter((item) => item.id !== 'clients' && item.id !== 'integrations')
+    : navigation.filter((item) => (!isClient || item.client) && (item.id !== 'integrations' || canStore))
   const overdue = requests.filter((request) => !request.completed_at && !!request.due_on && request.due_on < today)
   const activity = (isFirm && !engagementId ? [] : documents.slice(0, 3))
   const activityKey = JSON.stringify([overdue.map((item) => item.id), activity.map((item) => item.version_id)])
@@ -263,7 +268,7 @@ export default function Page() {
 
   return <div className="min-h-screen bg-[#f7f7f5] text-[#202124]">
     {mobile && <button className="fixed inset-0 z-30 bg-black/25 lg:hidden" aria-label="Close navigation overlay" onClick={() => setMobile(false)} />}
-    <aside className={`fixed inset-y-0 left-0 z-40 flex w-[244px] flex-col border-r border-[#e7e7e3] bg-white transition-transform lg:translate-x-0 ${mobile ? 'translate-x-0' : '-translate-x-full'}`}>
+    <aside className={`fixed inset-y-0 left-0 z-40 flex w-[260px] flex-col border-r border-white/60 transition-transform lg:translate-x-0 ${selectedEngagement ? 'bg-white/75 shadow-[12px_0_48px_rgba(42,66,37,0.08)] backdrop-blur-2xl' : 'bg-white'} ${mobile ? 'translate-x-0' : '-translate-x-full'}`}>
       <div className="flex h-[72px] items-center justify-between border-b border-[#eeeeea] px-6">
         <button className="flex items-center gap-2.5" onClick={() => navigate('overview')} aria-label="Go to Ledgerly home">
           <span className="flex h-8 w-8 items-center justify-center rounded-md bg-[#14a800] text-sm font-bold text-white">L</span>
@@ -280,15 +285,24 @@ export default function Page() {
             {identity.workspaces.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
+        {selectedEngagement && <div className="mt-3 rounded-xl border border-white/80 bg-white/60 px-3 py-3 shadow-sm backdrop-blur-xl">
+          <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-[#777770]">Business workspace</p>
+          <p className="mt-1 truncate text-xs font-semibold" title={selectedEngagement.client_name}>{selectedEngagement.client_name}</p>
+          <p className="mt-1 line-clamp-2 text-[10px] text-[#777770]">{selectedEngagement.service_scope}</p>
+        </div>}
       </div>
       <nav className="flex-1 overflow-y-auto px-3 py-5" aria-label="Primary navigation">
-        {workspace && <><p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-wider text-[#777770]">Workspace</p>
-          {navigation.filter((item) => (!isClient || item.client) && (item.id !== 'integrations' || canStore)).map(({ id, firm, client, icon: OriginalIcon }) => {
+        {selectedEngagement && <button onClick={() => navigate('clients')}
+          className="mb-4 flex w-full items-center gap-2 rounded-lg border border-white/70 bg-white/50 px-3 py-2.5 text-left text-xs font-semibold text-[#62625d] shadow-sm backdrop-blur-lg transition hover:bg-white/90">
+          <Building2 size={15} /> All businesses
+        </button>}
+        {workspace && <><p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-wider text-[#777770]">{selectedEngagement ? 'Business workspace' : 'Workspace'}</p>
+          {sidebarNavigation.map(({ id, firm, client, icon: OriginalIcon }) => {
             const Icon = OriginalIcon
             const count = id === 'requests' ? requests.filter((request) => !request.completed_at).length
               : id === 'documents' && !isClient ? documents.filter((doc) => doc.can_review || doc.can_approve).length : 0
             return <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => navigate(id)}
-              className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium ${view === id ? 'bg-[#eaf6e7] text-[#168708]' : 'text-[#62625d] hover:bg-[#f5f5f1]'}`}>
+              className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium transition ${view === id ? 'bg-[#eaf6e7]/90 text-[#168708] shadow-sm backdrop-blur-md' : 'text-[#62625d] hover:bg-white/70 hover:backdrop-blur-lg'}`}>
               <Icon size={17} strokeWidth={1.8} />{isClient ? client : firm}
               {count > 0 && <span className="ml-auto rounded-full bg-[#f0f0eb] px-1.5 py-0.5 text-[10px] text-[#62625d]">{count}</span>}
             </button>
@@ -374,7 +388,6 @@ export default function Page() {
               const id = event.target.value
               setEngagementId(id)
               setObjectiveId('')
-              if (!id && ['documents', 'requests', 'tasks', 'messages', 'workspaces'].includes(view)) setView('overview')
               setSearch('')
             }}>
             <option value="">All businesses</option>
@@ -387,7 +400,7 @@ export default function Page() {
             : !data ? <Panel title="Workspace">
               {workspaceError ? <div className="space-y-3 p-5"><Feedback>{workspaceError}</Feedback><button className={secondary} onClick={() => reload()}>Retry</button></div>
                 : <Empty>Loading your workspace…</Empty>}
-            </Panel> : requiresBusiness ? firmPortfolio : <>
+            </Panel> : requiresBusiness ? firmDirectory : <>
               {view === 'overview' && (isFirm ? selectedEngagement
                 ? <FirmBusinessOverview key={engagementId} workspace={workspaceId} engagementId={engagementId} clientName={selectedEngagement.client_name}
                   documents={documents} requests={requests} today={today} revision={revision} onDocument={showDocument} onRequest={showRequest} onTask={showTask} />
@@ -397,9 +410,9 @@ export default function Page() {
                 selectedEngagement={isFirm ? engagementId : undefined} documents={documents} requests={requests} revision={revision}
                 selected={objectiveId} onSelect={selectObjective} onDocument={showDocument} onRequest={showRequest} onSaved={() => reload()} />}
               {view === 'clients' && <ClientsView engagements={data.navigation.engagements} documents={data.documents} requests={data.requests}
-                onOpen={(id) => { setEngagementId(id); setSearch(''); navigate('overview') }} />}
+                onOpen={(id) => openBusiness(id, 'overview')} />}
               {view === 'documents' && <div className="space-y-3">
-                {engagementId && <button className={secondary} onClick={() => setEngagementId('')}>Show all assigned clients</button>}
+                {engagementId && <button className={secondary} onClick={() => { setEngagementId(''); setSearch('') }}>Back to all businesses</button>}
                 <DocumentsView key={workspaceId} documents={documents} isClient={isClient} onSelect={showDocument} onUpload={showUpload} search={search} onSearch={setSearch} />
               </div>}
               {view === 'requests' && <RequestsView key={workspaceId} requests={requests} today={today} onSelect={showRequest} onCreate={showCreate} />}

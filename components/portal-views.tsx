@@ -175,6 +175,64 @@ export function FirmPortfolioView({ engagements, documents, requests, work, onOp
   </div>
 }
 
+export function FirmBusinessDirectory({ section, engagements, documents, requests, work, today, onOpen }: {
+  section: View; engagements: Engagement[]; documents: DocumentRecord[]; requests: RequestRecord[]; work: Work | null
+  today: string; onOpen: (engagement: string, view: View) => void
+}) {
+  const [query, setQuery] = useState('')
+  const grouped = new Map<string, Engagement[]>()
+  for (const engagement of engagements) grouped.set(engagement.client_id, [...(grouped.get(engagement.client_id) ?? []), engagement])
+  const businesses = [...grouped.entries()].map(([clientId, assigned]) => {
+    const ids = new Set(assigned.map((engagement) => engagement.id))
+    const docs = documents.filter((doc) => assigned.some((engagement) => doc.scope.endsWith('/' + engagement.id)))
+    const clientRequests = requests.filter((request) => assigned.some((engagement) => request.scope.endsWith('/' + engagement.id)))
+    const tasks = work?.portfolio?.find((entry) => entry.client_id === clientId)
+    return { clientId, assigned, docs, requests: clientRequests, tasks,
+      name: assigned[0]?.client_name ?? 'Business',
+      searchText: [assigned[0]?.client_name, ...assigned.map((item) => item.service_scope), ...assigned.flatMap((item) => item.entities.map((entity) => entity.name))].join(' ').toLowerCase() }
+  }).filter((business) => business.searchText.includes(query.trim().toLowerCase()))
+  const titles: Partial<Record<View, string>> = { clients: 'Businesses', documents: 'Business documents', requests: 'Business requests', tasks: 'Business tasks', reports: 'Business reports', messages: 'Business messages', workspaces: 'Business workspaces' }
+  const title = titles[section] ?? 'Businesses'
+
+  return <div className="space-y-5">
+    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <Stat label="Businesses" value={businesses.length} icon={Building2} />
+      <Stat label="Documents" value={documents.length} icon={Files} />
+      <Stat label="Open requests" value={requests.filter((request) => !request.completed_at).length} icon={CalendarDays} />
+      <Stat label="Pending tasks" value={work?.counts.active ?? 0} icon={Clock3} />
+    </div>
+    <Panel title={title} detail="Choose a business to open its workspace. Counts reflect its assigned records.">
+      <div className="border-b border-[#eeeeea] p-4">
+        <label className="relative block"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9b9b93]" size={16} />
+          <input aria-label="Search businesses" value={query} onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search businesses, services, or entities" className="h-10 w-full rounded-lg border border-[#e3e3de] bg-[#fafaf8] pl-9 pr-3 text-xs outline-none focus:border-[#8bcf7e]" />
+        </label>
+      </div>
+      {!businesses.length ? <Empty>{engagements.length ? 'No businesses match your search.' : 'No businesses are assigned to this firm.'}</Empty> : <div className="divide-y divide-[#eeeeea]">
+        {businesses.map((business) => {
+          const open = business.requests.filter((request) => !request.completed_at)
+          const overdue = business.requests.filter((request) => requestStatus(request, today) === 'Overdue')
+          const reviewed = business.docs.filter((doc) => !!doc.decision).length
+          const conversations = business.requests.filter((request) => request.comments.length > 0).length
+          const target = section === 'clients' ? 'overview' : section
+          return <button type="button" key={business.clientId} onClick={() => onOpen(business.assigned[0].id, target)}
+            className="grid w-full gap-4 px-5 py-4 text-left transition hover:bg-white/75 hover:backdrop-blur-xl focus:bg-[#eff8ed] focus:outline-none md:grid-cols-[minmax(180px,1.4fr)_repeat(4,minmax(90px,0.7fr))_auto] md:items-center">
+            <span className="min-w-0"><strong className="block truncate text-sm">{business.name}</strong>
+              <span className="mt-1 block truncate text-[11px] text-[#777770]">{business.assigned.map((item) => item.service_scope).join(' · ')}</span>
+              <span className="mt-1 block truncate text-[10px] text-[#8a8a82]">{business.assigned.flatMap((item) => item.entities.map((entity) => entity.name)).filter((name, index, all) => all.indexOf(name) === index).join(' · ')}</span></span>
+            <span><strong className="block text-sm">{business.docs.length}</strong><span className="text-[10px] text-[#777770]">Documents</span></span>
+            <span><strong className="block text-sm">{open.length}</strong><span className="text-[10px] text-[#777770]">Open requests</span></span>
+            <span><strong className="block text-sm">{business.tasks?.active ?? 0}</strong><span className="text-[10px] text-[#777770]">Pending tasks</span></span>
+            <span><strong className="block text-sm">{section === 'messages' ? conversations : section === 'reports' ? reviewed : overdue.length}</strong>
+              <span className="text-[10px] text-[#777770]">{section === 'messages' ? 'Request threads' : section === 'reports' ? 'Reviewed docs' : 'Overdue requests'}</span></span>
+            <span className="text-[11px] font-semibold text-[#168708]">Open <ArrowUpRight size={13} className="ml-1 inline" /></span>
+          </button>
+        })}
+      </div>}
+    </Panel>
+  </div>
+}
+
 export function FirmBusinessOverview({ workspace, engagementId, clientName, documents, requests, today, revision, onDocument, onRequest, onTask }: {
   workspace: string; engagementId: string; clientName: string; documents: DocumentRecord[]; requests: RequestRecord[]
   today: string; revision: number; onDocument: (doc: DocumentRecord) => void; onRequest: (request: RequestRecord) => void
