@@ -13,6 +13,8 @@ use crate::{ApiError, Supabase, WorkspaceProvider, bearer};
 
 #[derive(Deserialize, Serialize)]
 struct WorkFilters {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    engagement_id: Option<Uuid>,
     view_name: Option<String>,
     task_state: Option<String>,
     task_kind: Option<String>,
@@ -35,8 +37,13 @@ async fn read(
 ) -> Result<impl IntoResponse, ApiError> {
     let token = bearer(&headers)?;
     supabase.verify_user(token).await?;
+    let rpc = if filters.engagement_id.is_some() {
+        "/rest/v1/rpc/read_engagement_work"
+    } else {
+        "/rest/v1/rpc/read_workspace_work"
+    };
     let response = supabase
-        .get("/rest/v1/rpc/read_workspace_work", token)?
+        .get(rpc, token)?
         .query(&[("workspace_id", workspace_id)])
         .query(&filters)
         .send()

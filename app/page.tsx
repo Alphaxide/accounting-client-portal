@@ -12,7 +12,7 @@ import { AdminView } from '@/components/portal-admin'
 import { MessagesView } from '@/components/portal-messages'
 import { CompanyDrawer } from '@/components/portal-company'
 import { DocumentDrawer, RequestDrawer, RequestModal, UploadModal } from '@/components/portal-details'
-import { ClientsView, Dashboard, DocumentsView, IntegrationsView, ReportsView, RequestsView, TasksView, type View } from '@/components/portal-views'
+import { ClientsView, Dashboard, DocumentsView, FirmPortfolioView, IntegrationsView, ReportsView, RequestsView, TasksView, type View } from '@/components/portal-views'
 import { Empty, Feedback, Field, Panel, Surface, field, panel, primary, secondary } from '@/components/portal-ui'
 import {
   documentStatus, formatDate, formatTime, portal, PortalError, readIdentity, readWorkspace, roleNames, todayInNairobi,
@@ -61,6 +61,8 @@ export default function Page() {
   const workspace = identity?.workspaces.find((item) => item.id === workspaceId)
   const data = current?.navigation.id === workspaceId ? current : null
   const isClient = workspace?.kind === 'client'
+  const isFirm = workspace?.kind === 'firm'
+  const selectedEngagement = data?.navigation.engagements.find((item) => item.id === engagementId)
   const readKey = identity && workspace ? 'ledgerly-read:' + identity.email + ':' + workspace.id : ''
 
   function objectiveRoute(account: Identity) {
@@ -191,8 +193,16 @@ export default function Page() {
     setMobile(false)
     setProfile(false)
     setNotifications(false)
-    if (next !== 'documents') setEngagementId('')
+    if (next === 'overview' || next === 'clients') setEngagementId('')
     if (next === 'requests' || next === 'documents') reload()
+  }
+
+  function openBusiness(engagement: string, next: 'documents' | 'requests' | 'tasks' | 'messages' | 'workspaces') {
+    setEngagementId(engagement)
+    setObjectiveId('')
+    setSearch('')
+    setView(next)
+    setMobile(false)
   }
 
   function reload(note?: string) {
@@ -223,25 +233,28 @@ export default function Page() {
   const dedicatedAdmin = identity.platformAdmin || identity.workspaces.some((item) => item.kind === 'firm' && item.roles.includes('firm_admin_it'))
   const canStore = isClient && !!workspace.roles.some((role) => role === 'client_owner' || role === 'client_admin_it')
   const canUpload = !!data?.uploadEntities.length
-  const engagements = data?.requestEngagements ?? []
+  const engagements = data?.requestEngagements.filter((item) => !engagementId || item.id === engagementId) ?? []
   const documents = data?.documents.filter((doc) => !engagementId || doc.scope.endsWith('/' + engagementId)) ?? []
-  const requests = data?.requests ?? []
+  const requests = data?.requests.filter((request) => isClient || !engagementId || request.scope.endsWith('/' + engagementId)) ?? []
   const showUpload = canUpload ? () => setDialog({ type: 'upload' }) : undefined
   const showCreate = engagements.length ? () => setDialog({ type: 'create' }) : undefined
   const selectedDoc = dialog?.type === 'document' ? data?.documents.find((doc) => doc.key === dialog.key) : undefined
   const selectedRequest = dialog?.type === 'request' ? requests.find((request) => request.id === dialog.id) : undefined
   const activeLabel = navigation.find((item) => item.id === view)
   const title = view === 'admin' ? 'Admin settings' : view === 'overview' ? (workspace?.name ?? 'Workspace')
-    : (isClient ? activeLabel?.client : activeLabel?.firm) || 'Workspace'
+    : `${(isClient ? activeLabel?.client : activeLabel?.firm) || 'Workspace'}${selectedEngagement ? ' · ' + selectedEngagement.client_name : ''}`
   const today = data?.work?.today ?? todayInNairobi()
+  const requiresBusiness = !!isFirm && ['documents', 'requests', 'tasks', 'messages', 'workspaces'].includes(view) && !engagementId
+  const firmPortfolio = <FirmPortfolioView engagements={data?.navigation.engagements ?? []}
+    documents={data?.documents ?? []} requests={data?.requests ?? []} work={data?.work ?? null} onOpen={openBusiness} />
   const overdue = requests.filter((request) => !request.completed_at && !!request.due_on && request.due_on < today)
-  const activity = data?.documents.slice(0, 3) ?? []
+  const activity = (isFirm && !engagementId ? [] : documents.slice(0, 3))
   const activityKey = JSON.stringify([overdue.map((item) => item.id), activity.map((item) => item.version_id)])
   const initials = (workspace?.name ?? 'Ledgerly').split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase()
   const close = () => setDialog(null)
   const term = search.trim().toLowerCase()
   const includesTerm = (...values: (string | null)[]) => !!term && values.some((value) => value?.toLowerCase().includes(term))
-  const foundDocs = dialog?.type === 'search' ? data?.documents.filter((doc) =>
+  const foundDocs = dialog?.type === 'search' ? documents.filter((doc) =>
     includesTerm(doc.filename, doc.client, doc.entity_name, doc.category)) ?? [] : []
   const foundRequests = dialog?.type === 'search' ? requests.filter((request) =>
     includesTerm(request.title, request.client_name, request.entity_name, request.category)) : []
@@ -302,7 +315,7 @@ export default function Page() {
     <div className="lg:pl-[244px]">
       <header className="sticky top-0 z-20 flex h-[72px] items-center gap-4 border-b border-[#e7e7e3] bg-white/95 px-4 backdrop-blur sm:px-7">
         <button className="rounded-md p-2 text-[#60605a] lg:hidden" onClick={() => setMobile(true)} aria-label="Open navigation"><Menu size={19} /></button>
-        {workspace && <form className="relative flex-1 sm:max-w-[360px]" onSubmit={(event) => { event.preventDefault(); if (term && data) setDialog({ type: 'search' }) }}>
+        {workspace && (!isFirm || engagementId) && <form className="relative flex-1 sm:max-w-[360px]" onSubmit={(event) => { event.preventDefault(); if (term && data) setDialog({ type: 'search' }) }}>
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9b9b93]" size={17} />
           <input aria-label="Search workspace" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search clients, documents, requests..."
             className="h-10 w-full rounded-lg border border-[#e3e3de] bg-[#fafaf8] pl-10 pr-4 text-xs outline-none focus:border-[#8bcf7e]" />
@@ -354,15 +367,30 @@ export default function Page() {
             {!isClient && canManage && !dedicatedAdmin && view !== 'admin' && <button className={secondary} onClick={() => navigate('admin')}>Invite user</button>}
           </div>
         </div>
+        {isFirm && selectedEngagement && <div className="mb-5 flex flex-wrap items-center gap-2 rounded-lg border border-[#e5e5df] bg-white px-4 py-3">
+          <Building2 size={16} className="text-[#669e60]" /><span className="text-xs font-medium">Viewing business</span>
+          <select aria-label="Choose business" className={field + ' mt-0 max-w-xs'} value={engagementId}
+            onChange={(event) => {
+              const id = event.target.value
+              setEngagementId(id)
+              setObjectiveId('')
+              if (!id && ['documents', 'requests', 'tasks', 'messages', 'workspaces'].includes(view)) setView('overview')
+              setSearch('')
+            }}>
+            <option value="">All businesses</option>
+            {data?.navigation.engagements.map((item) => <option key={item.id} value={item.id}>{item.client_name}</option>)}
+          </select>
+          <span className="text-xs text-[#777770]">{selectedEngagement.service_scope}</span>
+        </div>}
         {view === 'admin' && canManage ? <AdminView key={workspaceId} workspace={workspace} email={identity.email} platform={identity.platformAdmin} onSaved={() => reload()} />
           : !workspace ? <Panel title="Workspace access"><Empty>Your account has no active workspace membership.</Empty></Panel>
             : !data ? <Panel title="Workspace">
               {workspaceError ? <div className="space-y-3 p-5"><Feedback>{workspaceError}</Feedback><button className={secondary} onClick={() => reload()}>Retry</button></div>
                 : <Empty>Loading your workspace…</Empty>}
-            </Panel> : <>
-              {view === 'overview' && <Dashboard data={data} onNavigate={navigate} onSelect={showDocument} onTask={showTask} onUpload={showUpload} />}
-              {view === 'workspaces' && !isClient && <ObjectiveWorkspaces key={workspaceId} workspace={workspaceId}
-                documents={data.documents} requests={requests} revision={revision}
+            </Panel> : requiresBusiness ? firmPortfolio : <>
+              {view === 'overview' && (isFirm ? firmPortfolio : <Dashboard data={data} onNavigate={navigate} onSelect={showDocument} onTask={showTask} onUpload={showUpload} />)}
+              {view === 'workspaces' && !isClient && <ObjectiveWorkspaces key={workspaceId + engagementId} workspace={workspaceId}
+                selectedEngagement={isFirm ? engagementId : undefined} documents={documents} requests={requests} revision={revision}
                 selected={objectiveId} onSelect={selectObjective} onDocument={showDocument} onRequest={showRequest} onSaved={() => reload()} />}
               {view === 'clients' && <ClientsView engagements={data.navigation.engagements} documents={data.documents} requests={requests}
                 onOpen={(id) => { setEngagementId(id); setSearch(''); navigate('documents') }} onCompany={(engagement) => setDialog({ type: 'company', engagement })} />}
@@ -371,10 +399,10 @@ export default function Page() {
                 <DocumentsView key={workspaceId} documents={documents} isClient={isClient} onSelect={showDocument} onUpload={showUpload} search={search} onSearch={setSearch} />
               </div>}
               {view === 'requests' && <RequestsView key={workspaceId} requests={requests} today={today} onSelect={showRequest} onCreate={showCreate} />}
-              {view === 'tasks' && (data.work ? <TasksView key={workspaceId} workspace={workspaceId} summary={data.work} revision={revision} onTask={showTask} />
+              {view === 'tasks' && (data.work ? <TasksView key={workspaceId + engagementId} workspace={workspaceId} engagementId={isFirm ? engagementId : undefined} summary={data.work} revision={revision} onTask={showTask} />
                 : <Panel title="Tasks & deadlines"><Empty>Your role has no operational work items.</Empty></Panel>)}
-              {view === 'reports' && <ReportsView documents={data.documents} requests={requests} />}
-              {view === 'messages' && <MessagesView key={workspaceId} workspace={workspace} engagements={data.navigation.engagements} requests={requests} documents={data.documents} today={today} onRequest={showRequest} onDocument={showDocument} />}
+              {view === 'reports' && <ReportsView documents={documents} requests={requests} allowExport={isClient || !!engagementId} />}
+              {view === 'messages' && <MessagesView key={workspaceId + engagementId} workspace={workspace} engagements={data.navigation.engagements} requests={requests} documents={documents} today={today} onRequest={showRequest} onDocument={showDocument} />}
               {view === 'integrations' && canStore && <IntegrationsView key={workspaceId} workspace={workspace} />}
             </>}
       </main>

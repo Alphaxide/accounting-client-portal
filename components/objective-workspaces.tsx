@@ -84,8 +84,9 @@ function TypeCatalog({ types, busy, update }: {
   </Panel>
 }
 
-export function ObjectiveWorkspaces({ workspace, documents, requests, revision, selected, onSelect, onDocument, onRequest, onSaved }: {
+export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, requests, revision, selected, onSelect, onDocument, onRequest, onSaved }: {
   workspace: string; documents: DocumentRecord[]; requests: RequestRecord[]; revision: number
+  selectedEngagement?: string
   selected: string; onSelect: (id: string) => void; onDocument: (doc: DocumentRecord) => void
   onRequest: (request: RequestRecord) => void; onSaved: () => void
 }) {
@@ -95,12 +96,15 @@ export function ObjectiveWorkspaces({ workspace, documents, requests, revision, 
   const [catalog, setCatalog] = useState(false)
   const [engagementId, setEngagementId] = useState('')
   const run = useRef<{ id: string; values: string } | null>(null)
-  const engagements = (data?.engagements ?? []).flatMap((entry) => {
+  const engagements = (data?.engagements ?? []).filter((entry) => !selectedEngagement || entry.id === selectedEngagement).flatMap((entry) => {
     const entities = entry.entities.filter((entity) => entity.can_create !== false)
     return entities.length ? [{ ...entry, entities }] : []
   })
-  const objective = data?.objectives.find((value) => value.id === selected)
+  const objectives = (data?.objectives ?? []).filter((value) => !selectedEngagement || value.engagement_id === selectedEngagement)
+  const objective = objectives.find((value) => value.id === selected)
   const engagement = engagements.find((value) => value.id === engagementId) ?? engagements[0]
+  const entityIds = new Set(engagements.flatMap((entry) => entry.entities.map((entity) => entity.id)))
+  const types = (data?.types ?? []).filter((type) => !type.entity_ids?.length || type.entity_ids.some((id) => entityIds.has(id)))
   const complete = !!objective?.completed_at
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -125,7 +129,7 @@ export function ObjectiveWorkspaces({ workspace, documents, requests, revision, 
       <button className={secondary} onClick={() => { setCreating(false); setCatalog(!catalog) }}>{catalog ? 'Close document types' : 'Document types'}</button>
     </div>
     <Feedback>{error}</Feedback>
-    {catalog && <TypeCatalog types={data?.types} busy={busy} update={update} />}
+    {catalog && <TypeCatalog types={types} busy={busy} update={update} />}
     {creating && engagement && <Panel title="New workspace">
       <form onSubmit={create} className="space-y-4 p-5">
         <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
@@ -149,10 +153,10 @@ export function ObjectiveWorkspaces({ workspace, documents, requests, revision, 
       </form>
     </Panel>}
     <Panel title="Workspaces">
-      {!data ? !error && <Empty>Loading workspaces…</Empty> : !data.objectives.length && <Empty>
+      {!data ? !error && <Empty>Loading workspaces…</Empty> : !objectives.length && <Empty>
         {engagements.length ? 'Create a workspace to gather files for a client objective.' : 'An assigned engagement with document access is needed to create a workspace.'}
       </Empty>}
-      {data?.objectives.map((entry) => <button type="button" key={entry.id} onClick={() => onSelect(entry.id)}
+      {objectives.map((entry) => <button type="button" key={entry.id} onClick={() => onSelect(entry.id)}
         aria-pressed={selected === entry.id} className="flex w-full items-center justify-between gap-3 border-t border-[#f1f1ed] px-5 py-3 text-left text-xs hover:bg-[#f7f7f4] aria-pressed:bg-[#eaf6e7]">
         <span><strong className="block">{entry.title}</strong><span className="text-[#777770]">{entry.client_name} · {entry.entity_name}</span></span>
         <Status label={entry.completed_at ? 'Completed' : entry.due_on ? 'Due ' + formatDate(entry.due_on) : 'Open'} />
@@ -177,7 +181,7 @@ export function ObjectiveWorkspaces({ workspace, documents, requests, revision, 
           void update('add_item', { id: objective.id, ...Object.fromEntries(new FormData(event.currentTarget)) })
         }}>
           <label className="block text-xs font-medium">Document type<select required name="type_id" className={field}>
-            {data?.types.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
+            {types.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
           </select></label>
           <label className="block text-xs font-medium">Purpose<select name="purpose" className={field}>
             <option value="evidence">Evidence</option><option value="output">Output</option>

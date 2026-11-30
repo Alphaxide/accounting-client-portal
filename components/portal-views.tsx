@@ -136,6 +136,50 @@ export function ClientsView({ engagements, documents, requests, onOpen, onCompan
   </div>
 }
 
+export function FirmPortfolioView({ engagements, documents, requests, work, onOpen }: {
+  engagements: Engagement[]; documents: DocumentRecord[]; requests: RequestRecord[]; work: Work | null
+  onOpen: (engagement: string, view: 'documents' | 'requests' | 'tasks' | 'messages' | 'workspaces') => void
+}) {
+  const openRequests = requests.filter((request) => !request.completed_at)
+  const portfolio = new Map((work?.portfolio ?? []).map((item) => [item.client_id, item]))
+  return <div className="space-y-5">
+    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <Stat label="Businesses" value={engagements.length} icon={Building2} />
+      <Stat label="Open requests" value={openRequests.length} icon={Files} />
+      <Stat label="Pending tasks" value={work?.counts.active ?? 0} icon={CalendarDays} />
+      <Stat label="Overdue tasks" value={work?.counts.overdue ?? 0} icon={AlertTriangle} />
+    </div>
+    <Panel title="Choose a business" detail="Open a business to view its documents, requests, or tasks.">
+      {!engagements.length ? <Empty>No businesses are assigned to this firm.</Empty> : <div className="grid gap-4 p-4 md:grid-cols-2 xl:grid-cols-3">
+        {engagements.map((engagement) => {
+          const clientDocuments = documents.filter((doc) => doc.scope.endsWith('/' + engagement.id))
+          const clientRequests = requests.filter((request) => request.scope.endsWith('/' + engagement.id))
+          const tasks = portfolio.get(engagement.client_id)
+          return <article key={engagement.id} className={panel + ' p-5'}>
+            <div className="flex items-start gap-3"><Building2 size={19} className="mt-0.5 text-[#669e60]" />
+              <div className="min-w-0"><h2 className="truncate text-sm font-semibold">{engagement.client_name}</h2>
+                <p className="mt-1 line-clamp-2 text-xs text-[#777770]">{engagement.service_scope}</p></div></div>
+            <p className="mt-4 text-xs text-[#777770]">{engagement.entities.map((entity) => entity.name).join(' · ') || 'No entities listed'}</p>
+            <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
+              <span>{clientDocuments.length} documents</span>
+              <span>{clientRequests.filter((request) => !request.completed_at).length} open requests</span>
+              <span>{tasks?.active ?? 0} pending tasks</span>
+              <span>{tasks?.overdue ?? 0} overdue</span>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button className={secondary} onClick={() => onOpen(engagement.id, 'documents')}>Documents</button>
+              <button className={secondary} onClick={() => onOpen(engagement.id, 'requests')}>Requests</button>
+              <button className={secondary} onClick={() => onOpen(engagement.id, 'messages')}>Messages</button>
+              <button className={secondary} onClick={() => onOpen(engagement.id, 'workspaces')}>Workspaces</button>
+              <button className={primary} onClick={() => onOpen(engagement.id, 'tasks')}>Tasks</button>
+            </div>
+          </article>
+        })}
+      </div>}
+    </Panel>
+  </div>
+}
+
 function percent(numerator: number, denominator: number) {
   return denominator ? Math.round(numerator / denominator * 100) : 0
 }
@@ -185,8 +229,8 @@ function WorkRows({ items, onTask }: { items: WorkItem[]; onTask: (item: WorkIte
   </button>)}</div>
 }
 
-export function TasksView({ workspace, summary, revision, onTask }: {
-  workspace: string; summary: Work; revision: number; onTask: (item: WorkItem) => void
+export function TasksView({ workspace, engagementId, summary, revision, onTask }: {
+  workspace: string; engagementId?: string; summary: Work; revision: number; onTask: (item: WorkItem) => void
 }) {
   const [mode, setMode] = useState<'tasks' | 'calendar'>('tasks')
   const [month, setMonth] = useState(summary.month.slice(0, 7))
@@ -194,10 +238,25 @@ export function TasksView({ workspace, summary, revision, onTask }: {
   const [state, setState] = useState('all')
   const [offset, setOffset] = useState(0)
   const [result, setResult] = useState<Work | null>(null)
+  const [businessSummary, setBusinessSummary] = useState<Work | null>(null)
   const [error, setError] = useState('')
+  useEffect(() => {
+    if (!engagementId) {
+      setBusinessSummary(null)
+      return
+    }
+    setBusinessSummary(null)
+    const controller = new AbortController()
+    const filters = new URLSearchParams({ view_name: 'dashboard', engagement_id: engagementId })
+    portal<Work>('workspaces/' + workspace + '/work?' + filters, { signal: controller.signal })
+      .then(setBusinessSummary)
+      .catch((error: Error) => { if (!controller.signal.aborted) setError(error.message) })
+    return () => controller.abort()
+  }, [workspace, engagementId, revision])
   useEffect(() => {
     const controller = new AbortController()
     const filters = new URLSearchParams({ view_name: mode, task_state: state, page_offset: String(offset) })
+    if (engagementId) filters.set('engagement_id', engagementId)
     if (mode === 'calendar') {
       filters.set('month_start', month + '-01')
       if (day) filters.set('selected_day', day)
@@ -205,7 +264,7 @@ export function TasksView({ workspace, summary, revision, onTask }: {
     portal<Work>('workspaces/' + workspace + '/work?' + filters, { signal: controller.signal }).then(setResult)
       .catch((error: Error) => { if (!controller.signal.aborted) setError(error.message) })
     return () => controller.abort()
-  }, [workspace, revision, mode, month, day, state, offset])
+  }, [workspace, engagementId, revision, mode, month, day, state, offset])
 
   function update(change: () => void) {
     setResult(null)
@@ -216,10 +275,11 @@ export function TasksView({ workspace, summary, revision, onTask }: {
 
   const days = month ? new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate() : 0
   const first = month ? new Date(month + '-01').getUTCDay() : 0
+  const visibleSummary = engagementId ? businessSummary : summary
   return <div className="space-y-5">
     <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-      <Stat label="Upcoming" value={summary.counts.upcoming} icon={CalendarDays} /><Stat label="Due today" value={summary.counts.today} icon={Clock3} />
-      <Stat label="Overdue" value={summary.counts.overdue} icon={AlertTriangle} /><Stat label="Completed" value={summary.counts.completed} icon={CheckCircle2} />
+      <Stat label="Upcoming" value={visibleSummary?.counts.upcoming ?? 0} icon={CalendarDays} /><Stat label="Due today" value={visibleSummary?.counts.today ?? 0} icon={Clock3} />
+      <Stat label="Overdue" value={visibleSummary?.counts.overdue ?? 0} icon={AlertTriangle} /><Stat label="Completed" value={visibleSummary?.counts.completed ?? 0} icon={CheckCircle2} />
     </div>
     <Feedback>{error}</Feedback>
     <div className="grid items-start gap-5 xl:grid-cols-[1.3fr_1fr]">
@@ -247,7 +307,7 @@ export function TasksView({ workspace, summary, revision, onTask }: {
             {Array.from({ length: first }, (_, index) => <span key={'blank-' + index} />)}
             {Array.from({ length: days }, (_, index) => {
               const date = month + '-' + String(index + 1).padStart(2, '0')
-              const count = (mode === 'calendar' ? result?.days[date] : summary.items.filter((item) => item.due_on === date).length) ?? 0
+              const count = (mode === 'calendar' ? result?.days[date] : visibleSummary?.items.filter((item) => item.due_on === date).length) ?? 0
               return <button key={date} aria-label={formatDate(date) + ', ' + count + ' deadlines'} aria-pressed={day === date}
                 className={'min-h-9 rounded-lg border ' + (day === date ? 'border-[#14a800] bg-[#e8f5e5]' : 'border-[#eeeeea] hover:bg-[#f5f5f1]')}
                 onClick={() => update(() => { setMode('calendar'); setDay(date) })}>
@@ -262,7 +322,7 @@ export function TasksView({ workspace, summary, revision, onTask }: {
   </div>
 }
 
-export function ReportsView({ documents, requests }: { documents: DocumentRecord[]; requests: RequestRecord[] }) {
+export function ReportsView({ documents, requests, allowExport = true }: { documents: DocumentRecord[]; requests: RequestRecord[]; allowExport?: boolean }) {
   const reviewed = documents.filter((doc) => doc.decision)
   const completed = requests.filter((request) => request.completed_at)
   const average = completed.length ? completed.reduce((total, request) =>
@@ -274,7 +334,7 @@ export function ReportsView({ documents, requests }: { documents: DocumentRecord
       <Stat label="Average time to complete a request" value={average === null ? '—' : average.toFixed(1) + ' days'} icon={Clock3} />
       <Stat label="Rejection rate" value={percent(reviewed.filter((doc) => doc.decision === 'rejected').length, reviewed.length) + '%'} icon={AlertTriangle} />
     </div>
-    <Panel title="Document activity" action={<button className={secondary} onClick={() => exportRegister(documents)}><Download size={15} /> Export report</button>}>
+    <Panel title="Document activity" action={allowExport && <button className={secondary} onClick={() => exportRegister(documents)}><Download size={15} /> Export report</button>}>
       <div className="space-y-4 p-5">{statuses.map((status) => {
         const count = documents.filter((doc) => documentStatus(doc) === status).length
         return <div key={status}><div className="flex justify-between text-xs"><span>{status}</span><strong>{count}</strong></div>

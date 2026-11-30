@@ -1,7 +1,7 @@
 export type WorkspaceRole = 'client_owner' | 'client_accountant' | 'client_admin_it' | 'firm_partner_owner' | 'firm_admin_it'
 export type Workspace = { id: string; name: string; kind: 'firm' | 'client'; roles: WorkspaceRole[] }
 export type Entity = { id: string; name: string; can_create?: boolean }
-export type Engagement = { id: string; client_name: string; service_scope: string; can_review_documents: boolean; entities: Entity[] }
+export type Engagement = { id: string; client_id: string; client_name: string; service_scope: string; can_review_documents: boolean; entities: Entity[] }
 export type Navigation = Workspace & { entities: Entity[]; engagements: Engagement[] }
 export type Identity = { email: string; publishableKey: string; workspaces: Workspace[]; platformAdmin: boolean }
 
@@ -121,6 +121,7 @@ export type Work = {
   total: number
   days: Record<string, number>
   counts: Record<'active' | 'completed' | 'overdue' | 'today' | 'upcoming' | 'unscheduled', number>
+  portfolio?: { client_id: string; client_name: string; active: number; overdue: number; completed: number }[]
 }
 export type WorkspaceData = {
   navigation: Navigation

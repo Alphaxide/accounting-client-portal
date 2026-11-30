@@ -98,6 +98,7 @@ struct Site {
 #[derive(Deserialize, Serialize)]
 struct Engagement {
     id: Uuid,
+    client_id: Uuid,
     client_name: String,
     service_scope: String,
     #[serde(default)]
@@ -487,6 +488,7 @@ mod tests {
             "roles": ["firm_partner_owner"], "entities": [],
             "engagements": [{
                 "id": "30000000-0000-4000-8000-000000000001",
+                "client_id": "20000000-0000-4000-8000-000000000001",
                 "client_name": "Maji Trading", "service_scope": "VAT review",
                 "can_review_documents": true,
                 "entities": [{
