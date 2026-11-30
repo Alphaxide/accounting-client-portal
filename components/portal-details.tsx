@@ -323,7 +323,7 @@ export function DocumentDrawer({ doc, types, onClose, onSaved, onReplace, canRep
             onClick={() => void download(version.id, version.filename)} aria-label={'Download version ' + version.number}><Download size={15} /></button>}
         </div>
         <p className="mt-1">{version.filename} · Uploaded {formatTime(version.uploaded_at)}{version.uploaded_by && ' by ' + version.uploaded_by}</p>
-        <p className="mt-1 capitalize text-[#777770]">Scan · {version.scan_status}</p>
+        <p className="mt-1 text-[#777770]">Uploaded · available to download</p>
         {version.reviewed_at && <p className="mt-1">Reviewed {formatTime(version.reviewed_at)}{version.reviewed_by && ' by ' + version.reviewed_by} · {version.decision}</p>}
         {version.reason && <p className="mt-1 whitespace-pre-wrap">{version.reason}</p>}
       </div>)}

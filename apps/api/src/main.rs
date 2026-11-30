@@ -13,7 +13,6 @@ use uuid::Uuid;
 
 mod access_admin;
 mod conversations;
-mod document_scanner;
 mod document_storage;
 mod documents;
 mod obligations;
@@ -367,13 +366,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         supabase.upload_secret = Some(secret);
-    }
-    match env::args().nth(1).as_deref() {
-        Some("--scan-worker") => return document_scanner::run(&supabase, false).await,
-        Some("--scan-once") => return document_scanner::run(&supabase, true).await,
-        Some("--scan-status") => return document_scanner::check_status(&supabase).await,
-        Some(_) => return Err("Expected --scan-worker, --scan-once or --scan-status".into()),
-        None => {}
     }
     let address: SocketAddr = env::var("API_BIND_ADDRESS")
         .unwrap_or_else(|_| "127.0.0.1:8080".to_owned())

@@ -121,8 +121,7 @@ export default function Page() {
   useEffect(() => {
     if (!workspace) return
     const refresh = () => { if (!document.hidden) setRevision((value) => value + 1) }
-    const activeScans = data?.documents.some((doc) => doc.scan_status === 'pending')
-    const interval = window.setInterval(refresh, activeScans ? 15_000 : 60_000)
+    const interval = window.setInterval(refresh, 60_000)
     document.addEventListener('visibilitychange', refresh)
     return () => { window.clearInterval(interval); document.removeEventListener('visibilitychange', refresh) }
   }, [workspace, data])

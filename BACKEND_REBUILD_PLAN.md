@@ -25,7 +25,7 @@ Add a development account for each role, an unassigned firm partner, and a user 
 | --- | --- |
 | Sign in and workspace switcher | Submit the original form to Supabase Auth through server-side session handling. Load active memberships and allowed workspace choices. Clear the session when the user signs out. |
 | Firm **Clients** and client details | List the partner's active, assigned engagements. Return the client names, covered entities or sites, and the request and document counts shown by the UI. |
-| **Documents**, **My documents**, and upload modal | Read scoped documents and their latest versions. Persist the selected client or entity, category, accounting period, description, and each uploaded file. Return upload, scan, and review state to the existing table and drawer. |
+| **Documents**, **My documents**, and upload modal | Read scoped documents and their latest versions. Persist the selected client or entity, category, accounting period, description, and each uploaded file. Return upload and review state to the existing table and drawer. |
 | **Requests**, **Document requests**, and request modal | Store title, client and entity, category, due date, priority, instructions, and the monthly repeat setting. Scope listing and writes to the client or assigned engagement. Persist replies and completion in the existing request workflow. |
 | **Tasks & deadlines** and calendar | Read dated tasks and requests. Calculate due-today and overdue from the workspace date. Use the task's own allowed completion action or open the underlying workflow when it has its own approval rules. |
 | Firm **Overview**, client **My overview**, and **Reports** | Calculate displayed counts from the same scoped records used by their lists. Use the UI's empty states when there is no data. |
@@ -33,9 +33,9 @@ Add a development account for each role, an unassigned firm partner, and a user 
 
 ## Backend and database
 
-- Use Supabase Auth, PostgreSQL, and private Storage. Reuse the archived Rust API operations and database migrations that already enforce memberships, entity assignments, firm engagements, uploads, scanning, and review. Check each reused operation against the original screen before wiring it up.
+- Use Supabase Auth, PostgreSQL, and private Storage. Reuse the archived Rust API operations and database migrations that already enforce memberships, entity assignments, firm engagements, uploads, and review. Check each reused operation against the original screen before wiring it up.
 - Keep server credentials in the API and keep the authenticated user's identity in the request context. Enforce workspace, role, entity, and engagement scope on the server and at the row or function boundary in PostgreSQL. Apply the same checks to direct API calls and file downloads.
-- Retain document IDs and version history. Add the metadata required by the original upload form, including category and description. Keep uploaded files private and issue download access only after the version passes its scan and access checks.
+- Retain document IDs and version history. Add the metadata required by the original upload form, including category and description. Keep uploaded files private and issue download access to permitted workspace members immediately after upload.
 - Extend document requests with the missing title, category, priority, and repeat fields. Keep the existing due date, instructions, request conversation, and completion data. Record monthly recurrence with an idempotent occurrence key so retries cannot create duplicate requests. Enable the repeat action when the recurrence job is verified.
 - Keep workflow state separate from deadline labels. For example, a request can be open and overdue at the same time. Record role grants, revocations, request completion, and reviews in the audit trail. Preserve separate approval wherever required.
 - Review the linked development database's migration history before applying additive changes. Validate the migration on synthetic fixtures first and retain the archived SQL as a reference.
@@ -43,7 +43,7 @@ Add a development account for each role, an unassigned firm partner, and a user 
 ## Delivery order
 
 1. **Sign-in and role accounts.** Wire the current form and workspace switcher. Provision the separate development accounts and verify the screen and API access for each role.
-2. **Documents and requests.** Connect the existing views and forms from creation through upload, scanning, review, and completion. Verify the same request is visible to the permitted firm and client accounts.
+2. **Documents and requests.** Connect the existing views and forms from creation through upload, download, review, and completion. Verify the same request is visible to the permitted firm and client accounts.
 3. **Tasks, calendars, and dashboards.** Replace demo figures with stored records after the document and request flows are working. Check that lists, calendars, and counts agree after a status change.
 4. **Reports, messages, integrations, and final rollout.** Connect the remaining controls against defined permissions. Add MFA during the final hardening phase.
 
@@ -52,5 +52,5 @@ Add a development account for each role, an unassigned firm partner, and a user 
 - The existing sign-in, firm portal, and client portal retain their layout on desktop and narrow screens. Sessions survive reload and sign-out clears access.
 - Every test account can open the expected workspace. A user cannot gain a role by changing the portal choice or sending a different workspace ID to the API.
 - An accountant outside the assigned entity, an IT-only member, and an unassigned firm partner cannot read restricted document or request data. Suspending the engagement or revoking the membership removes access on the next authorised read.
-- A firm partner creates a dated request in the existing modal. The client sees the saved fields, responds, and uploads a synthetic file. The file becomes available to permitted reviewers after scanning. Review and completion persist after reload.
+- A firm partner creates a dated request in the existing modal. The client sees the saved fields, responds, and uploads a synthetic file. The file becomes available to permitted reviewers immediately. Review and completion persist after reload.
 - The request due date appears in the calendar, and list totals and dashboard counts change when the request is completed. Account and workflow changes appear in the audit log.

@@ -198,12 +198,10 @@ async function readDocuments(path: string, signal: AbortSignal) {
 }
 
 export function documentStatus(document: Pick<DocumentVersion, 'scan_status' | 'decision'>) {
-  if (document.scan_status === 'pending') return 'Scanning'
-  if (document.scan_status === 'blocked') return 'Blocked'
   if (document.scan_status !== 'clean') return 'Unavailable'
   if (document.decision === 'approved') return 'Approved'
   if (document.decision === 'rejected') return 'Rejected'
-  return 'Pending review'
+  return 'Uploaded'
 }
 
 export function requestStatus(request: RequestRecord, today: string) {

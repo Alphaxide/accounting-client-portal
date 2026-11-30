@@ -50,14 +50,8 @@ authorised workspaces.
 
 ### Document uploads and email
 
-Run the scanner as a separate backend process with the same Supabase
-environment and a reachable ClamAV daemon. Set `LEDGERLY_CLAMD_ADDRESS` to
-the daemon address. Files remain private and downloads require a verified
-clean scan.
-
-```bash
-cargo run --locked --manifest-path apps/api/Cargo.toml -- --scan-worker
-```
+Uploaded documents are available to permitted workspace members immediately
+after upload. Downloads use short-lived signed links to private storage.
 
 Configure the hosted Auth Site URL, delivery settings, and the invitation
 and recovery templates in `supabase/templates` for the deployed portal.
@@ -80,24 +74,22 @@ supabase test db
 
 Use a separate Supabase staging database and configure the matching Auth
 invitation and recovery URLs. Give the staging web app the staging API URL.
-Run the API and scan worker with the same staging Supabase configuration and
-connect the worker to ClamAV. Supply environment values through the deployment
-platform's secrets configuration.
+Run the API with the staging Supabase configuration. Supply environment values
+through the deployment platform's secrets configuration.
 
 1. Preview the pending migrations against the intended staging database. Apply
-   the migrations, then deploy the API, scan worker, and web app from the same
-   revision.
+   the migrations, then deploy the API and web app from the same revision.
 2. In `/admin`, onboard a test client and open the invitation in a separate
    browser session. Create a blank license-renewal workspace, add a managed
-   document type, and send a request. Upload a test file, wait for the scan, then
-   link and approve the file from the assigned firm account.
+   document type, and send a request. Upload a test file, then link and approve
+   it from the assigned firm account.
 3. Give a partner request permission only and verify that the partner can send
    a request. Verify that a separate approval-only assignment can approve a
    clean file and complete a workspace. Upload a replacement and verify that
    the completed workspace still lists the exact file version it used.
 4. Once staging passes, preview the migration against the confirmed production
    database. Apply it before deploying the API and web app, then check admin
-   sign-in, document listing, and the scanner queue.
+   sign-in and document listing.
 
 ## Learn More
 

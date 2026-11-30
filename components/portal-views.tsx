@@ -39,7 +39,7 @@ export function DocumentsView({ documents, isClient, search, onSearch, onSelect,
         <input aria-label="Search documents" value={search} onChange={(event) => onSearch(event.target.value)}
           placeholder="Search documents, clients, categories..." className="h-10 w-full rounded-lg border border-[#e3e3de] bg-[#fafaf8] pl-9 pr-3 text-xs outline-none" /></div>
       <select aria-label="Document status" value={status} onChange={(event) => setStatus(event.target.value)} className={field + ' sm:mt-0 sm:w-auto'}>
-        <option value="">All statuses</option>{['Approved', 'Pending review', 'Rejected', 'Scanning', 'Blocked', 'Unavailable'].map((value) => <option key={value}>{value}</option>)}
+        <option value="">All statuses</option>{['Approved', 'Uploaded', 'Rejected', 'Unavailable'].map((value) => <option key={value}>{value}</option>)}
       </select>
       <button className={secondary} aria-expanded={more} onClick={() => setMore(!more)}><SlidersHorizontal size={15} /> More filters</button>
       {onUpload && <button className={primary} onClick={onUpload}><UploadCloud size={15} /> Upload</button>}
@@ -147,7 +147,7 @@ export function Dashboard({ data, onNavigate, onSelect, onTask, onUpload }: {
   const { documents, requests, work, navigation } = data
   const isClient = navigation.kind === 'client'
   const approved = documents.filter((doc) => documentStatus(doc) === 'Approved').length
-  const pending = documents.filter((doc) => documentStatus(doc) === 'Pending review').length
+  const pending = documents.filter((doc) => documentStatus(doc) === 'Uploaded').length
   const completion = percent(approved, documents.length)
   return <div className="space-y-6">
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -267,7 +267,7 @@ export function ReportsView({ documents, requests }: { documents: DocumentRecord
   const completed = requests.filter((request) => request.completed_at)
   const average = completed.length ? completed.reduce((total, request) =>
     total + (new Date(request.completed_at!).getTime() - new Date(request.created_at).getTime()) / 86_400_000, 0) / completed.length : null
-  const statuses = ['Approved', 'Pending review', 'Rejected', 'Scanning', 'Blocked', 'Unavailable']
+  const statuses = ['Approved', 'Uploaded', 'Rejected', 'Unavailable']
   return <div className="space-y-5">
     <div className="grid gap-4 md:grid-cols-3">
       <Stat label="Documents reviewed" value={reviewed.length} icon={Files} />
