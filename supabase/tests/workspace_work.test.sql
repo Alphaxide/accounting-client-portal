@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(21);
+select plan(24);
 
 insert into auth.users (id) values
   ('10000000-0000-4000-8000-000000000001'), ('10000000-0000-4000-8000-000000000002'),
@@ -122,6 +122,31 @@ select is(read_workspace_work('20000000-0000-4000-8000-000000000002', 'tasks', t
 select is(read_workspace_work('20000000-0000-4000-8000-000000000002', 'tasks') #>> '{items,0,action_label}',
   'Client replied', 'The firm task updates when a client responds');
 reset role;
+
+insert into public.client_engagements
+  (id, client_organisation_id, firm_organisation_id, service_scope, status, starts_at, approved_at)
+values ('50000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000001',
+  '20000000-0000-4000-8000-000000000002', 'Additional service', 'approved', '2020-01-01', '2020-01-01');
+insert into public.client_engagement_scopes
+  (id, engagement_id, client_organisation_id, firm_organisation_id, legal_entity_id, allows_document_review)
+select id, id, client_organisation_id, firm_organisation_id, '30000000-0000-4000-8000-000000000001', true
+from public.client_engagements where id = '50000000-0000-4000-8000-000000000003';
+insert into public.client_engagement_assignments (scope_id, engagement_id, client_organisation_id, firm_organisation_id, user_id)
+select id, engagement_id, client_organisation_id, firm_organisation_id, '10000000-0000-4000-8000-000000000002'
+from public.client_engagement_scopes where id = '50000000-0000-4000-8000-000000000003';
+select create_document_request_with_due_date('10000000-0000-4000-8000-000000000002',
+  '20000000-0000-4000-8000-000000000002', '50000000-0000-4000-8000-000000000003',
+  '30000000-0000-4000-8000-000000000001', gen_random_uuid(), 'Additional request ' || n, '2024-03-12')
+from generate_series(1, 8) as n;
+set local role authenticated;
+select is(read_workspace_work('20000000-0000-4000-8000-000000000002')
+  #>> '{engagement_counts,50000000-0000-4000-8000-000000000001,active}', '2', 'Sibling services keep separate counts');
+select is(read_workspace_work('20000000-0000-4000-8000-000000000002')
+  #>> '{engagement_counts,50000000-0000-4000-8000-000000000003,active}', '8', 'The second service includes every request');
+select is(read_engagement_work('20000000-0000-4000-8000-000000000002', '50000000-0000-4000-8000-000000000003',
+  'calendar', month_start => '2024-03-01') #>> '{days,2024-03-12}', '8', 'Monthly counts exceed the dashboard preview');
+reset role;
+update public.client_engagements set status = 'suspended' where id = '50000000-0000-4000-8000-000000000003';
 
 select complete_document_request('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002',
   '50000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000001');

@@ -1,5 +1,5 @@
-import { redirect } from 'next/navigation'
+import { LoginScreen } from '@/components/portal-login'
 
 export default async function Recover({ searchParams }: { searchParams: Promise<{ mode?: string }> }) {
-  redirect('/?mode=' + ((await searchParams).mode === 'invite' ? 'invite' : 'recovery'))
+  return <LoginScreen setupMode={(await searchParams).mode === 'invite' ? 'invite' : 'recovery'} />
 }

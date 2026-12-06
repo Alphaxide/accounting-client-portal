@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(50);
+select plan(55);
 
 insert into auth.users (id, email) values
   ('10000000-0000-4000-8000-000000000001', 'owner@example.invalid'),
@@ -76,11 +76,16 @@ set local role authenticated;
 set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000002';
 update items set request_id = (change_objective_workspaces('20000000-0000-4000-8000-000000000001', 'request',
   jsonb_build_object('id', '30000000-0000-4000-8000-000000000002', 'item_id', items.id,
-    'instructions', 'Please upload the April payroll register.')) ->> 'id')::uuid where template_key = 'paye_payroll';
+    'instructions', 'Please upload the April payroll register.', 'title', 'April payroll',
+    'deadline', '2030-05-05', 'priority', 'high', 'file_format', 'csv')) ->> 'id')::uuid where template_key = 'paye_payroll';
 reset role;
 select is(list_document_requests('10000000-0000-4000-8000-000000000001',
   (select (state->>'client_id')::uuid from scenario), null) #>> '{requests,0,workspace_period_end}',
   '2030-04-30', 'The existing client request contains the workspace reporting period');
+select ok((list_document_requests('10000000-0000-4000-8000-000000000001',
+  (select (state->>'client_id')::uuid from scenario), null) #> '{requests,0}')
+  @> '{"title":"April payroll","due_on":"2030-05-05","priority":"high","file_format":"csv"}'::jsonb,
+  'Client sees the details entered for the checklist request');
 
 create temp table evidence on commit drop as
 select items.id as item_id, items.template_key, registered.id as version_id, registered.document_id, registered.object_key
@@ -120,11 +125,13 @@ select throws_ok($$
 $$, 'PT409', null, 'Completed evidence is read-only');
 reset role;
 create temp table replacement on commit drop as
-select id, document_id from compliance_work.register_document_replacement(
+select id, document_id, object_key from compliance_work.register_document_replacement(
   (select (state->>'client_id')::uuid from scenario),
   (select document_id from evidence where template_key = 'paye_payroll'),
   (select version_id from evidence where template_key = 'paye_payroll'),
   'replacement.csv', '10000000-0000-4000-8000-000000000001');
+insert into storage.objects (bucket_id, name, metadata)
+select 'compliance-evidence', object_key, '{"size":12,"mimetype":"text/csv"}' from replacement;
 update compliance_work.document_versions as version set uploaded_at = clock_timestamp(),
   size_bytes = 12, content_type = 'text/csv' from replacement where version.id = replacement.id;
 select is(compliance_work.latest_uploaded_document_version((select document_id from replacement)),
@@ -190,13 +197,16 @@ reset role;
 prepare make_typed_request as select create_typed_document_request('10000000-0000-4000-8000-000000000002',
   '20000000-0000-4000-8000-000000000001', (state->>'engagement_id')::uuid, (state->>'entity_id')::uuid,
   '40000000-0000-4000-8000-000000000001', 'Send the current permit', '2030-05-20', 'Current permit',
-  null, 'medium', true, (select id from compliance_work.workspace_document_types where name = 'Trading Permit'))
+  null, 'medium', true, (select id from compliance_work.workspace_document_types where name = 'Trading Permit'), 'csv')
 from scenario;
 select lives_ok('execute make_typed_request', 'A request-only partner can request a catalog document type');
+select lives_ok('execute make_typed_request', 'Retrying the same request preserves its file format');
 select generate_monthly_document_requests('2030-06-01');
 select is((select count(*) from compliance_work.document_requests where series_request_id = '40000000-0000-4000-8000-000000000001'
   and document_type_id = (select id from compliance_work.workspace_document_types where name = 'Trading Permit')),
   2::bigint, 'Recurring requests carry forward their document type');
+select is((select count(*) from compliance_work.document_requests where series_request_id = '40000000-0000-4000-8000-000000000001'
+  and file_format = 'csv'), 2::bigint, 'Recurring requests carry forward their file format');
 
 set local role authenticated;
 set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000001';
@@ -219,6 +229,13 @@ select lives_ok($$ execute typed_upload('2031-05-20', '40000000-0000-4000-8000-0
   'A standalone upload can use the managed document type');
 select lives_ok($$ execute typed_upload('2031-05-20', '40000000-0000-4000-8000-000000000003',
   '40000000-0000-4000-8000-000000000001') $$, 'A request upload uses the matching type');
+select throws_ok($$
+  select prepare_typed_document_upload(
+    '10000000-0000-4000-8000-000000000001', (state->>'client_id')::uuid, (state->>'entity_id')::uuid,
+    '40000000-0000-4000-8000-000000000004', '2030-05-01', '2030-05-31', 'permit.pdf', 'application/pdf', 12,
+    null, null, '40000000-0000-4000-8000-000000000001', null, '2031-05-20')
+  from scenario
+$$, 'PT415', null, 'A request upload rejects a different file format');
 create temp table permits on commit drop as
 select version.id, document_id, version.object_key, version.upload_request_id from compliance_work.document_versions as version
 where version.upload_request_id in ('40000000-0000-4000-8000-000000000002', '40000000-0000-4000-8000-000000000003');
@@ -228,6 +245,13 @@ update compliance_work.document_versions as version
 set uploaded_at = clock_timestamp(), size_bytes = 12, content_type = 'text/csv',
   scan_status = 'clean', scan_object_id = object.id, scan_object_version = object.version
 from permits join storage.objects as object on object.name = permits.object_key where version.id = permits.id;
+select throws_ok($$
+  select prepare_client_document_replacement(
+    '10000000-0000-4000-8000-000000000001', (state->>'client_id')::uuid,
+    (select id from permits where upload_request_id = '40000000-0000-4000-8000-000000000003'),
+    '40000000-0000-4000-8000-000000000004', 'permit.pdf', 'application/pdf', 12)
+  from scenario
+$$, 'PT415', null, 'A replacement must keep the request file format');
 select is((select count(*) from jsonb_array_elements(list_client_documents(
   '10000000-0000-4000-8000-000000000001', (state->>'client_id')::uuid, 'Trading Permit', null, null, 0)) as file
   where file ->> 'expires_on' = '2031-05-20'), 2::bigint, 'Library search returns typed documents and their expiry dates') from scenario;

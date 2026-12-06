@@ -1,9 +1,9 @@
 'use client'
 
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Download, FileText, History, Send, UploadCloud } from 'lucide-react'
 import {
-  documentStatus, formatDate, formatTime, portal, requestStatus, saveBlob, todayInNairobi, uploadFile,
+  documentStatus, fileExtension, formatDate, formatTime, portal, PortalError, requestFileFormats, requestStatus, saveBlob, todayInNairobi, uploadFile, validateUploadFile,
   type Comment, type DocumentRecord, type DocumentType, type Engagement, type Entity, type RequestRecord, type Timeline, type UploadTarget,
 } from '@/lib/portal'
 import { Empty, Feedback, Field, Status, Surface, field, primary, secondary } from './portal-ui'
@@ -32,35 +32,39 @@ function existingType(item: Pick<DocumentRecord, 'document_type_id' | 'category'
   if (item.document_type_id) return { id: item.document_type_id, name: item.category ?? 'Document type', metadata: item.type_metadata ?? 'none' }
 }
 
-function useMutation(onSaved: () => void) {
+function useMutation(onSaved?: () => void) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [status, setStatus] = useState<number>()
   const running = useRef(false)
-  async function run(work: () => Promise<unknown>, done?: () => void) {
+  async function run<T>(work: () => Promise<T>, done?: (result: T) => void) {
     if (running.current) return
     running.current = true
     setBusy(true)
     setError('')
+    setStatus(undefined)
     try {
-      await work()
-      done?.()
-      onSaved()
+      const result = await work()
+      done?.(result)
+      onSaved?.()
     } catch (error) {
+      if (error instanceof PortalError) setStatus(error.status)
       setError(error instanceof Error ? error.message : 'The operation could not be saved.')
     } finally {
       setBusy(false)
       running.current = false
     }
   }
-  return { busy, error, run }
+  return { busy, error, status, run }
 }
 
 function text(data: FormData, key: string) {
   return String(data.get(key) ?? '').trim()
 }
 
-export function UploadModal({ workspace, entities, types, request, replacement, publishableKey, onClose, onSaved }: {
+export function UploadModal({ workspace, entities, types, request, replacement, replacementFormat, publishableKey, onClose, onSaved }: {
   workspace: string; entities: Entity[]; types: DocumentType[]; request?: RequestRecord; replacement?: DocumentRecord
+  replacementFormat?: RequestRecord['file_format']
   publishableKey: string; onClose: () => void; onSaved: () => void
 }) {
   const [files, setFiles] = useState<{ file: File; id: string }[]>([])
@@ -71,6 +75,10 @@ export function UploadModal({ workspace, entities, types, request, replacement, 
   const mutation = useMutation(onSaved)
   const reportingEnd = todayInNairobi()
   const locked = retryTarget.current !== null || mutation.busy
+  const format = request?.file_format ?? replacementFormat
+  const fileFormat = format ? requestFileFormats[format] : undefined
+  const accept = (fileFormat?.extensions ?? Object.values(requestFileFormats).flatMap(({ extensions }) => extensions))
+    .map((extension) => '.' + extension).join(',')
 
   function select(picked: File[]) {
     if (locked) return
@@ -88,6 +96,9 @@ export function UploadModal({ workspace, entities, types, request, replacement, 
     })
     void mutation.run(async () => {
       if (!files.length) throw new Error('Choose at least one file.')
+      const invalid = fileFormat && files.find(({ file }) => !fileFormat.extensions.includes(fileExtension(file.name)))
+      if (invalid) throw new Error('Choose a ' + fileFormat.label + ' file for this request. Check ' + invalid.file.name + '.')
+      for (const { file } of files) validateUploadFile(file)
       retryTarget.current = target
       for (const { file, id } of files) {
         if (completed.includes(id)) continue
@@ -103,8 +114,8 @@ export function UploadModal({ workspace, entities, types, request, replacement, 
       <label onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); select(Array.from(event.dataTransfer.files)) }}
         className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[#9bc995] bg-[#f6fbf5] px-5 py-8 text-center">
         <UploadCloud size={28} className="text-[#14a800]" /><span className="mt-3 text-sm font-semibold">Drag files here or browse</span>
-        <span className="mt-1 text-[11px] text-[#85857d]">PDF, Word, Excel, CSV, JPG or PNG · Up to 50 MB</span>
-        <input aria-label="Choose files" type="file" multiple={!replacement} accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.jpg,.jpeg,.png"
+        <span className="mt-1 text-[11px] text-[#85857d]">{fileFormat?.label ?? 'PDF, Word, Excel, CSV, JPG or PNG'} · Up to 50 MB</span>
+        <input aria-label="Choose files" type="file" multiple={!replacement} accept={accept}
           className="mt-3 max-w-full text-xs" disabled={locked} onChange={(event) => select(Array.from(event.target.files ?? []))} />
       </label>
       {files.length > 0 && <ul className="space-y-1 text-xs">{files.map(({ id, file }) => <li key={id}>{file.name} {completed.includes(id) && '· Submitted'}</li>)}</ul>}
@@ -125,46 +136,94 @@ export function UploadModal({ workspace, entities, types, request, replacement, 
   </Surface>
 }
 
-export function RequestModal({ workspace, engagements, types, onClose, onSaved }: {
-  workspace: string; engagements: Engagement[]; types: DocumentType[]; onClose: () => void; onSaved: () => void
+export function RequestFormatField() {
+  return <label className="block text-xs font-medium">Accepted file format
+    <select name="file_format" className={field}>
+      <option value="">Any supported format</option>
+      {Object.entries(requestFileFormats).map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}
+    </select>
+  </label>
+}
+
+export function RequestPriorityField({ priority = 'medium' }: { priority?: RequestRecord['priority'] }) {
+  return <label className="block text-xs font-medium">Priority
+    <select name="priority" className={field} defaultValue={priority}>
+      <option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
+    </select>
+  </label>
+}
+
+export function RequestModal({ workspace, engagements, initialEngagementId, types, onClose, onSaved }: {
+  workspace: string; engagements: Engagement[]; initialEngagementId: string; types: DocumentType[]; onClose: () => void
+  onSaved: (requestId: string, engagement: Engagement) => void
 }) {
-  const [engagementId, setEngagementId] = useState(engagements[0]?.id ?? '')
+  const [engagementId, setEngagementId] = useState(initialEngagementId)
+  const [entityId, setEntityId] = useState('')
+  const recipientFieldId = useId()
   const engagement = engagements.find((item) => item.id === engagementId)
-  const requestId = useRef('')
-  const mutation = useMutation(onSaved)
+  const entity = engagement?.entities.length === 1 ? engagement.entities[0] : engagement?.entities.find((item) => item.id === entityId)
+  const clientOptions = [...engagements].sort((a, b) => a.client_name.localeCompare(b.client_name) || a.service_scope.localeCompare(b.service_scope))
+  const retry = useRef<{ id: string; values: string } | null>(null)
+  const mutation = useMutation()
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!engagement) return
+    if (!engagement || !entity) return
     const values = new FormData(event.currentTarget)
-    requestId.current ||= crypto.randomUUID()
-    void mutation.run(() => portal('workspaces/' + workspace + '/engagements/' + engagement.id + '/documents/requests', { data: {
-      request_id: requestId.current, entity_id: text(values, 'entity'), title: text(values, 'title'),
+    const payload = {
+      entity_id: entity.id, title: text(values, 'title'),
       selected_type: text(values, 'selected_type') || null, instructions: text(values, 'instructions'), deadline: text(values, 'deadline'),
-      priority: text(values, 'priority'), repeat_monthly: values.has('repeat_monthly'),
-    } }), onClose)
+      priority: text(values, 'priority'), repeat_monthly: values.has('repeat_monthly'), file_format: text(values, 'file_format') || null,
+    }
+    const serialized = JSON.stringify([engagement.id, payload])
+    if (retry.current?.values !== serialized) retry.current = { id: crypto.randomUUID(), values: serialized }
+    const request_id = retry.current.id
+    void mutation.run(() => {
+      if (!payload.title || !payload.instructions) throw new Error('Enter a request title and instructions.')
+      return portal('workspaces/' + workspace + '/engagements/' + engagement.id + '/documents/requests', { data: { ...payload, request_id } })
+    }, () => onSaved(request_id, engagement))
   }
   return <Surface title="Create document request" eyebrow="New client request" onClose={() => { if (!mutation.busy) onClose() }}>
     <form className="space-y-4" onSubmit={submit}>
-      <Field name="title" label="Request title" placeholder="Monthly accounting documents" maxLength={140} required />
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block text-xs font-medium">Client<select className={field} value={engagementId} onChange={(event) => setEngagementId(event.target.value)}>
-          {engagements.map((item) => <option key={item.id} value={item.id}>{item.client_name} · {item.service_scope}</option>)}
-        </select></label>
-        <label className="block text-xs font-medium">Entity<select key={engagementId} name="entity" className={field} required>
-          {engagement?.entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
-        </select></label>
-      </div>
-      <DocumentTypeFields types={types} />
-      <div className="grid gap-3 sm:grid-cols-2"><Field name="deadline" type="date" label="Due date" required />
-        <label className="block text-xs font-medium">Priority<select name="priority" className={field} defaultValue="medium">
-          <option value="medium">Medium</option><option value="high">High</option><option value="low">Low</option>
-        </select></label>
-      </div>
-      <label className="block text-xs font-medium">Instructions<textarea name="instructions" required maxLength={2000} rows={3} className={field} /></label>
-      <label className="flex items-center gap-2 text-xs"><input type="checkbox" name="repeat_monthly" className="accent-[#14a800]" /> Repeat monthly</label>
+      <fieldset className="space-y-4" disabled={mutation.busy}>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label htmlFor={recipientFieldId + '-client'} className="block text-xs font-medium">Client</label>
+            <select id={recipientFieldId + '-client'} className={field} required value={engagement?.id ?? ''} onChange={(event) => {
+              setEngagementId(event.target.value)
+              setEntityId('')
+            }}>
+              <option value="" disabled>Choose a client</option>
+              {clientOptions.map((item) => <option key={item.id} value={item.id}>{item.client_name} · {item.service_scope}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor={recipientFieldId + '-entity'} className="block text-xs font-medium">Entity</label>
+            <select id={recipientFieldId + '-entity'} className={field} required disabled={!engagement}
+              value={entity?.id ?? ''} onChange={(event) => setEntityId(event.target.value)}>
+              <option value="" disabled>{engagement ? 'Choose an entity' : 'Choose a client first'}</option>
+              {engagement?.entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
+            </select>
+          </div>
+        </div>
+        <Field name="title" label="Request title" placeholder="Monthly accounting documents" maxLength={140} required />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <DocumentTypeFields types={types} />
+          <RequestFormatField />
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field name="deadline" type="date" label="Deadline" min="1900-01-01" max="9999-12-31" required />
+          <RequestPriorityField />
+        </div>
+        <label className="block text-xs font-medium">Instructions<textarea name="instructions" required maxLength={2000} rows={3} className={field}
+          placeholder="Specify which files you need and the reporting period they should cover." /></label>
+        <label className="flex items-center gap-2 text-xs"><input type="checkbox" name="repeat_monthly" className="accent-[#14a800]" /> Repeat monthly</label>
+      </fieldset>
       <Feedback>{mutation.error}</Feedback>
-      <div className="flex justify-end gap-2"><button className={secondary} type="button" disabled={mutation.busy} onClick={onClose}>Cancel</button>
-        <button className={primary} disabled={mutation.busy || !engagement?.entities.length}>Create request</button></div>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {engagement && entity && <p className="mr-auto min-w-0 break-words text-xs text-[#62625d]">Recipient <strong>{engagement.client_name} · {entity.name}</strong></p>}
+        <button className={secondary} type="button" disabled={mutation.busy} onClick={onClose}>Cancel</button>
+        <button className={primary} disabled={mutation.busy || !entity}>{mutation.busy ? 'Creating…' : 'Create request'}</button>
+      </div>
     </form>
   </Surface>
 }
@@ -194,17 +253,74 @@ function Conversation({ comments, canReply, onSend }: { comments: Comment[]; can
   </section>
 }
 
-export function RequestDrawer({ request, isClient, canUpload, onClose, onSaved, onUpload, onDocument }: {
-  request: RequestRecord; isClient: boolean; canUpload: boolean; onClose: () => void; onSaved: () => void
-  onUpload: () => void; onDocument: (id: string) => void
+type RequestDetails = Pick<RequestRecord, 'title' | 'instructions' | 'due_on' | 'priority'> & { edit_version: number }
+
+function RequestEditForm({ request, path, onCancel, onClose, onSaved, onReload }: {
+  request: RequestRecord; path: string; onCancel: () => void; onClose: () => void
+  onSaved: (details: RequestDetails) => void; onReload: () => void
 }) {
+  const [original] = useState(request)
+  const mutation = useMutation()
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const values = new FormData(event.currentTarget)
+    const title = text(values, 'title')
+    const instructions = text(values, 'instructions')
+    void mutation.run(() => {
+      if (!title || !instructions) throw new Error('Enter a request title and instructions.')
+      return portal<RequestDetails>(path, { method: 'PUT', data: {
+        title, instructions, deadline: text(values, 'deadline') || null,
+        priority: text(values, 'priority'), expected_version: original.edit_version ?? 0,
+      } })
+    }, onSaved)
+  }
+
+  return <Surface drawer title="Edit request" eyebrow="Document request" onClose={() => { if (!mutation.busy) onClose() }}>
+    <p className="text-xs text-[#62625d]">{original.client_name} · {original.entity_name}</p>
+    <form onSubmit={submit} className="space-y-4">
+      <fieldset disabled={mutation.busy} className="space-y-4">
+        <Field name="title" label="Request title" defaultValue={original.title} maxLength={140} required />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field name="deadline" type="date" label="Deadline" defaultValue={original.due_on ?? ''} min="1900-01-01" max="9999-12-31"
+            required={original.repeat_monthly} aria-describedby={original.repeat_monthly ? 'request-deadline-note' : undefined} />
+          <RequestPriorityField priority={original.priority} />
+        </div>
+        {original.repeat_monthly && <p id="request-deadline-note" className="text-xs text-[#62625d]">The deadline applies to this request. Future requests keep their monthly schedule.</p>}
+        <label className="block text-xs font-medium">Instructions<textarea name="instructions" defaultValue={original.instructions}
+          required maxLength={2000} rows={4} className={field} /></label>
+      </fieldset>
+      <Feedback>{mutation.error}</Feedback>
+      <div className="flex flex-wrap justify-end gap-2">
+        {mutation.status === 409 && <button type="button" className={secondary} onClick={onReload}>Discard draft and refresh</button>}
+        <button type="button" className={secondary} onClick={onCancel} disabled={mutation.busy}>Cancel</button>
+        <button className={primary} disabled={mutation.busy}>{mutation.busy ? 'Saving…' : 'Save changes'}</button>
+      </div>
+    </form>
+  </Surface>
+}
+
+export function RequestDrawer({ request: loadedRequest, isClient, canUpload, onClose, onSaved, onReload, onUpload, onDocument }: {
+  request: RequestRecord; isClient: boolean; canUpload: boolean; onClose: () => void; onSaved: () => void
+  onReload: () => void; onUpload: () => void; onDocument: (id: string) => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [saved, setSaved] = useState<RequestDetails>()
+  const request = saved && saved.edit_version > (loadedRequest.edit_version ?? 0) ? { ...loadedRequest, ...saved } : loadedRequest
   const mutation = useMutation(onSaved)
   const path = request.scope + '/documents/requests/' + request.id
+  if (editing) return <RequestEditForm request={request} path={path} onClose={onClose} onCancel={() => setEditing(false)}
+    onReload={() => { setEditing(false); onReload() }}
+    onSaved={(details) => { setSaved(details); setEditing(false); onSaved() }} />
+
   return <Surface drawer title={request.title} eyebrow="Document request" onClose={onClose}>
     <div className="flex flex-wrap items-center gap-2 text-xs"><Status label={requestStatus(request, todayInNairobi())} />
       <span className="capitalize">{request.priority} priority</span>{(request.repeat_monthly || request.series_request_id) && <Status label="Monthly" />}</div>
     <p className="text-xs text-[#777770]">{request.client_name} · {request.entity_name} · Due {formatDate(request.due_on)}</p>
-    {request.category && <p className="text-xs">{request.category}</p>}
+    {(request.category || request.file_format) && <dl className="space-y-1 text-xs">
+      {request.category && <div className="flex gap-2"><dt className="font-medium">Document type</dt><dd>{request.category}</dd></div>}
+      {request.file_format && <div className="flex gap-2"><dt className="font-medium">Accepted file format</dt><dd>{requestFileFormats[request.file_format].label}</dd></div>}
+    </dl>}
     <p className="whitespace-pre-wrap break-words rounded-lg bg-[#f7f7f4] p-3 text-xs">{request.instructions}</p>
     <section className="space-y-2"><h3 className="text-sm font-semibold">Attached documents</h3>
       {!request.files.length && <p className="text-xs text-[#85857d]">No files attached.</p>}
@@ -217,8 +333,11 @@ export function RequestDrawer({ request, isClient, canUpload, onClose, onSaved, 
       await portal(path + '/comments', { data: { message, comment_id } })
       onSaved()
     }} />
-    {!isClient && request.can_manage !== false && !request.completed_at && <button className={primary} disabled={mutation.busy}
-      onClick={() => void mutation.run(() => portal(path + '/complete', { data: {} }))}>Complete request</button>}
+    {!isClient && request.can_manage !== false && !request.completed_at && <div className="flex flex-wrap gap-2">
+      <button className={secondary} disabled={mutation.busy} onClick={() => setEditing(true)}>Edit request</button>
+      <button className={primary} disabled={mutation.busy}
+        onClick={() => void mutation.run(() => portal(path + '/complete', { data: {} }))}>Complete request</button>
+    </div>}
     {!isClient && request.can_manage !== false && !request.series_request_id && request.due_on && <button className={secondary} disabled={mutation.busy}
       onClick={() => void mutation.run(() => portal(path + '/repeat', { data: { enabled: !request.repeat_monthly } }))}>
       {request.repeat_monthly ? 'Stop monthly repeat' : 'Repeat monthly'}
@@ -227,8 +346,8 @@ export function RequestDrawer({ request, isClient, canUpload, onClose, onSaved, 
   </Surface>
 }
 
-export function DocumentDrawer({ doc, types, onClose, onSaved, onReplace, canReplace }: {
-  doc: DocumentRecord; types: DocumentType[]; onClose: () => void; onSaved: () => void; onReplace: () => void; canReplace: boolean
+export function DocumentDrawer({ doc, recordedVersion, types, onClose, onSaved, onReplace, canReplace }: {
+  doc: DocumentRecord; recordedVersion?: string; types: DocumentType[]; onClose: () => void; onSaved: () => void; onReplace: () => void; canReplace: boolean
 }) {
   const [timeline, setTimeline] = useState<Timeline | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -270,6 +389,16 @@ export function DocumentDrawer({ doc, types, onClose, onSaved, onReplace, canRep
     }
   }
 
+  if (recordedVersion) {
+    const version = timeline?.versions.find((entry) => entry.id === recordedVersion)
+    return <Surface drawer title={version?.filename ?? 'Recorded document'} eyebrow="Checklist evidence" onClose={onClose}>
+      <Feedback>{loadError}</Feedback>
+      {version ? <><p>Version {version.number} · {formatTime(version.uploaded_at)}</p>
+        <p className="text-xs">{version.decision ?? 'Awaiting review'} {version.reviewed_by && ' · ' + version.reviewed_by}</p>
+        {version.scan_status === 'clean' && <button className={secondary} disabled={downloading} onClick={() => void download(version.id, version.filename)}>Download this version</button>}
+      </> : !loadError && <Empty>{timeline ? 'This version is unavailable.' : 'Loading recorded version…'}</Empty>}
+    </Surface>
+  }
   return <Surface drawer title={doc.filename} eyebrow="Document details" onClose={onClose}>
     <div className="flex min-h-32 flex-col items-center justify-center gap-2 rounded-xl border border-[#e8e8e3] bg-[#f7f7f4] p-4">
       <FileText size={38} className="text-[#8ba387]" /><Status label={documentStatus(doc)} />
@@ -329,7 +458,7 @@ export function DocumentDrawer({ doc, types, onClose, onSaved, onReplace, canRep
       </div>)}
       {workspaceEvents.map((event) => <div className="rounded-lg bg-[#f7f7f4] p-3 text-xs" key={event.id}>
         <p>Version {event.version} · {workspaceActions[event.action]} {firmId ? <a className="font-semibold text-[#168708]"
-          href={'/?' + new URLSearchParams({ view: 'workspaces', objective: event.workspace_id, firm: firmId })}>{event.workspace_title}</a> : event.workspace_title}</p>
+          href={'/?' + new URLSearchParams({ view: 'workspaces', objective: event.workspace_id, firm: firmId, engagement: doc.scope.split('/')[3] })}>{event.workspace_title}</a> : event.workspace_title}</p>
         <p className="mt-1 text-[#777770]">{event.item} · {formatTime(event.at)}{event.actor && ' · ' + event.actor}</p>
       </div>)}
       {timeline?.edits.map((edit, index) => <p className="rounded-lg bg-[#f7f7f4] p-3 text-xs" key={edit + index}>Details edited · {formatTime(edit)}</p>)}

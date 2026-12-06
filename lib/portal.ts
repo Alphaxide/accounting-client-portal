@@ -3,7 +3,7 @@ export type Workspace = { id: string; name: string; kind: 'firm' | 'client'; rol
 export type Entity = { id: string; name: string; can_create?: boolean }
 export type Engagement = { id: string; client_id: string; client_name: string; service_scope: string; can_review_documents: boolean; entities: Entity[] }
 export type Navigation = Workspace & { entities: Entity[]; engagements: Engagement[] }
-export type Identity = { email: string; publishableKey: string; workspaces: Workspace[]; platformAdmin: boolean }
+export type Identity = { email: string; fullName: string; publishableKey: string; workspaces: Workspace[]; platformAdmin: boolean }
 
 export const roleNames: Record<WorkspaceRole, string> = {
   client_owner: 'Client Owner',
@@ -37,7 +37,7 @@ export async function portal<T>(path: string, options: { method?: 'PUT'; data?: 
 }
 
 export async function readIdentity(signal?: AbortSignal): Promise<Identity> {
-  const user = await portal<Pick<Identity, 'email' | 'publishableKey'>>('session', { signal })
+  const user = await portal<Pick<Identity, 'email' | 'fullName' | 'publishableKey'>>('session', { signal })
   const [access, platformAdmin] = await Promise.all([
     portal<{ workspaces: Workspace[] }>('workspaces', { signal }),
     portal<boolean>('access-admin/status', { signal }),
@@ -89,9 +89,11 @@ export type RequestRecord = {
   due_on: string | null
   document_type_id?: string | null
   type_metadata?: DocumentType['metadata'] | null
+  file_format?: keyof typeof requestFileFormats | null
   workspace_period_start?: string | null
   workspace_period_end?: string | null
   priority: 'high' | 'medium' | 'low'
+  edit_version?: number
   repeat_monthly: boolean
   can_manage?: boolean
   series_request_id?: string | null
@@ -121,9 +123,12 @@ export type Work = {
   total: number
   days: Record<string, number>
   counts: Record<'active' | 'completed' | 'overdue' | 'today' | 'upcoming' | 'unscheduled', number>
+  engagement_counts?: Record<string, { active: number; overdue: number }>
   portfolio?: { client_id: string; client_name: string; active: number; overdue: number; completed: number }[]
 }
 export type WorkspaceData = {
+  loading?: boolean
+  loadErrors: string[]
   navigation: Navigation
   documents: DocumentRecord[]
   requests: RequestRecord[]
@@ -149,42 +154,69 @@ export type Timeline = {
   }[]
 }
 
-export async function readWorkspace(workspace: Workspace, signal: AbortSignal): Promise<WorkspaceData> {
+export async function readWorkspace(workspace: Workspace, signal: AbortSignal, previous?: WorkspaceData | null, onProgress?: (data: WorkspaceData) => void): Promise<WorkspaceData> {
   const root = 'workspaces/' + workspace.id
   const navigation = await portal<Navigation>(root, { signal })
   const isClient = workspace.kind === 'client'
   const clientContent = navigation.roles.some((role) => role === 'client_owner' || role === 'client_accountant')
   const operational = clientContent || navigation.roles.includes('firm_partner_owner')
-  const scopes = isClient
+  const scopes: { path: string; client: string; engagement?: Engagement }[] = isClient
     ? clientContent ? [{ path: root, client: navigation.name }] : []
-    : navigation.engagements.filter((engagement) => engagement.can_review_documents)
-      .map((engagement) => ({ path: root + '/engagements/' + engagement.id, client: engagement.client_name }))
+    : navigation.engagements.map((engagement) => ({
+      path: root + '/engagements/' + engagement.id, client: engagement.client_name, engagement,
+    }))
 
-  const [results, uploadEntities, work, documentTypes] = await Promise.all([
-    Promise.all(scopes.map(async ({ path, client }) => {
-      const [documents, { requests, entities }] = await Promise.all([
-        readDocuments(path, signal),
-        portal<{ requests: Omit<RequestRecord, 'scope'>[]; entities: Entity[] }>(path + '/documents/requests', { signal }),
-      ])
-      return {
-        path, entities,
-        documents: documents.map((doc) => ({ ...doc, key: path + '/' + doc.document_id, scope: path, client })),
-        requests: requests.map((request) => ({ ...request, scope: path, files: request.files ?? [] })),
-      }
-    })),
-    clientContent ? portal<Entity[]>(root + '/documents/upload-entities', { signal }) : [],
-    operational ? portal<Work>(root + '/work', { signal }) : null,
-    (clientContent || !isClient) ? portal<DocumentType[]>(root + '/documents/types', { signal }) : [],
-  ])
-  return {
-    navigation, uploadEntities, work, documentTypes,
-    requestEngagements: navigation.engagements.flatMap((engagement) => {
-      const entities = results.find((group) => group.path === root + '/engagements/' + engagement.id)?.entities ?? []
-      return entities.length ? [{ ...engagement, entities }] : []
-    }),
-    documents: results.flatMap((group) => group.documents).sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at)),
-    requests: results.flatMap((group) => group.requests).sort((a, b) => b.created_at.localeCompare(a.created_at)),
+  const loadErrors: string[] = []
+  async function section<T>(label: string, request: Promise<T>, empty: T, cached?: T): Promise<T> {
+    try {
+      return await request
+    } catch (error) {
+      if (signal.aborted || error instanceof PortalError && error.status === 401) throw error
+      loadErrors.push(label)
+      if (error instanceof PortalError && [403, 404].includes(error.status)) return empty
+      return cached ?? empty
+    }
   }
+  const documentScopes = scopes.filter(({ engagement }) => !engagement || engagement.can_review_documents)
+  const scopedDocuments = new Set(documentScopes.map(({ path }) => path))
+  const scopedRequests = new Set(scopes.map(({ path }) => path))
+  const cachedDocs = previous?.documents.filter((doc) => scopedDocuments.has(doc.scope)) ?? []
+  const cachedRequests = previous?.requests.filter((request) => scopedRequests.has(request.scope)) ?? []
+  let data: WorkspaceData = {
+    navigation, documents: cachedDocs, requests: cachedRequests, loadErrors: [], loading: true,
+    requestEngagements: [], uploadEntities: [], work: operational ? previous?.work ?? null : null,
+    documentTypes: previous?.documentTypes ?? [],
+  }
+  function update(patch: Partial<WorkspaceData>) {
+    data = { ...data, ...patch, loadErrors: [...loadErrors] }
+    if (!isClient && !signal.aborted) onProgress?.(data)
+  }
+  update({})
+  const loads = [
+    ...documentScopes.map(({ path, client }) => section('Documents · ' + client, readDocuments(path, signal), [], cachedDocs.filter((doc) => doc.scope === path))
+      .then((versions) => {
+        const documents = versions.map((doc) => ({ ...doc, key: path + '/' + doc.document_id, scope: path, client }))
+        update({ documents: [...data.documents.filter((doc) => doc.scope !== path), ...documents]
+          .sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at)) })
+      })),
+    ...scopes.map(({ path, client, engagement }) => section('Requests · ' + client,
+      portal<{ requests: Omit<RequestRecord, 'scope'>[]; entities: Entity[] }>(path + '/documents/requests', { signal }),
+      { requests: [], entities: [] }, { requests: cachedRequests.filter((request) => request.scope === path), entities: [] })
+      .then(({ requests, entities }) => {
+        const records = requests.map((request) => ({ ...request, scope: path, files: request.files ?? [] }))
+        update({ requests: [...data.requests.filter((request) => request.scope !== path), ...records]
+          .sort((a, b) => b.created_at.localeCompare(a.created_at)),
+          requestEngagements: engagement && entities.length ? [...data.requestEngagements, { ...engagement, entities }] : data.requestEngagements })
+      })),
+  ]
+  if (operational) loads.push(section('Tasks', portal<Work>(root + '/work', { signal }), null, previous?.work)
+    .then((work) => update({ work })))
+  if (clientContent) loads.push(section('Upload permissions', portal<Entity[]>(root + '/documents/upload-entities', { signal }), [])
+    .then((uploadEntities) => update({ uploadEntities })))
+  if (clientContent || !isClient) loads.push(section('Document types', portal<DocumentType[]>(root + '/documents/types', { signal }), [], previous?.documentTypes)
+    .then((documentTypes) => update({ documentTypes })))
+  await Promise.all(loads)
+  return { ...data, loading: false }
 }
 
 async function readDocuments(path: string, signal: AbortSignal) {
@@ -261,17 +293,35 @@ const mimeTypes: Record<string, string> = {
   csv: 'text/csv', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
 }
 
+export const requestFileFormats = {
+  pdf: { label: 'PDF', extensions: ['pdf'] },
+  word: { label: 'Word (.doc, .docx)', extensions: ['doc', 'docx'] },
+  excel: { label: 'Excel (.xls, .xlsx)', extensions: ['xls', 'xlsx'] },
+  csv: { label: 'CSV', extensions: ['csv'] },
+  jpeg: { label: 'JPEG', extensions: ['jpg', 'jpeg'] },
+  png: { label: 'PNG', extensions: ['png'] },
+}
+
+export function fileExtension(filename: string) {
+  return /\.([a-z0-9]+)$/i.exec(filename)?.[1].toLowerCase() ?? ''
+}
+
 export type UploadTarget = {
   entity_id: string; reporting_start: string; reporting_end: string
   category: string | null; description: string; linked_request_id: string | null
   selected_type: string | null; expiry: string | null
 } | { previous_version_id: string }
 
-export async function uploadFile(workspace: string, publishableKey: string, target: UploadTarget, file: File, requestId: string) {
-  const mime = mimeTypes[file.name.split('.').at(-1)?.toLowerCase() ?? '']
+export function validateUploadFile(file: Pick<File, 'name' | 'size'>) {
+  const mime = mimeTypes[fileExtension(file.name)]
   if (!mime || file.size <= 0 || file.size > 50 * 1024 * 1024) {
     throw new Error(file.name + ' needs a supported file type and must be between 1 byte and 50 MB.')
   }
+  return mime
+}
+
+export async function uploadFile(workspace: string, publishableKey: string, target: UploadTarget, file: File, requestId: string) {
+  const mime = validateUploadFile(file)
   const root = 'workspaces/' + workspace + '/documents'
   const replacement = 'previous_version_id' in target
   const grant = await portal<{ version_id: string; upload_url: string | null }>(

@@ -5,14 +5,14 @@ import Link from 'next/link'
 import { portal } from '@/lib/portal'
 import { Feedback, Field, secondary } from './portal-ui'
 
-export function LoginScreen({ onLogin, sessionError = '', onRetry, admin = false }: {
-  onLogin: (email: string, password: string, remember: boolean, kind: 'firm' | 'client') => Promise<void>
+export function LoginScreen({ onLogin, sessionError = '', onRetry, admin = false, setupMode }: {
+  setupMode?: 'invite' | 'recovery'; onLogin?: (email: string, password: string, remember: boolean, kind: 'firm' | 'client') => Promise<void>
   sessionError?: string; onRetry?: () => void; admin?: boolean
 }) {
   const [kind, setKind] = useState<'firm' | 'client'>('firm')
   const [email, setEmail] = useState('')
-  const [step, setStep] = useState<'login' | 'email' | 'code' | 'password'>('login')
-  const [invite, setInvite] = useState(false)
+  const [step, setStep] = useState<'login' | 'email' | 'code' | 'password'>(setupMode ? 'code' : 'login')
+  const [invite, setInvite] = useState(setupMode === 'invite')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -33,7 +33,8 @@ export function LoginScreen({ onLogin, sessionError = '', onRetry, admin = false
     setBusy(true); setError(''); setNotice('')
     try {
       if (step === 'login') {
-        await onLogin(email, password, data.has('remember'), kind)
+        if (onLogin) await onLogin(email, password, data.has('remember'), kind)
+        else { await portal('sign-in', { data: { email, password, remember: data.has('remember') } }); window.location.assign('/') }
       } else if (step === 'email') {
         await portal('recover', { data: { email } })
         setNotice('If the account exists, check your email for a recovery code.')
@@ -43,7 +44,7 @@ export function LoginScreen({ onLogin, sessionError = '', onRetry, admin = false
         setStep('password')
       } else {
         if (password !== data.get('confirm')) throw new Error('The passwords must match.')
-        await portal('reset-password', { data: { password } })
+        await portal('reset-password', { data: { password, ...(invite ? { full_name: String(data.get('full_name') ?? '').trim() } : {}) } })
         setNotice('Password saved. You can now sign in.')
         setStep('login')
         window.history.replaceState(null, '', admin ? '/admin/sign-in' : '/')
@@ -94,12 +95,16 @@ export function LoginScreen({ onLogin, sessionError = '', onRetry, admin = false
             required onChange={(event) => setEmail(event.target.value)} />}
           {(step === 'login' || step === 'password') && <Field label={step === 'password' ? 'New password' : 'Password'}
             name="password" type="password" autoComplete={step === 'login' ? 'current-password' : 'new-password'} required minLength={step === 'password' ? 12 : undefined} />}
+          {step === 'password' && invite && <Field label="Your full name" name="full_name" autoComplete="name" maxLength={120} required />}
           {step === 'password' && <Field label="Confirm password" name="confirm" type="password" autoComplete="new-password" required minLength={12} />}
           {step === 'code' && <Field label={invite ? 'Invitation code' : 'Recovery code'} name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6,10}" required />}
           {step === 'login' && <div className="flex items-center justify-between gap-2 text-xs">
             <label className="flex items-center gap-2 text-[#777770]"><input name="remember" type="checkbox" defaultChecked className="accent-[#14a800]" /> Keep me signed in</label>
             <button type="button" onClick={() => { setStep('email'); setInvite(false); setError('') }} className="font-semibold text-[#168708]">Forgot password?</button>
           </div>}
+          {step === 'code' && <button type="button" className={secondary} disabled={busy} onClick={() => {
+            setInvite(false); setStep('email'); setError(''); setNotice('Request a fresh setup code for your email address.')
+          }}>Request a new setup code</button>}
           <Feedback>{error}</Feedback>
           {notice && <p role="status" className="text-xs text-[#168708]">{notice}</p>}
           <button type="submit" disabled={busy} className="h-11 w-full rounded-lg bg-[#14a800] text-sm font-semibold text-white shadow-sm hover:bg-[#108e00] disabled:opacity-50">

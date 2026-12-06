@@ -8,7 +8,7 @@ const cookieOptions = { httpOnly: true, sameSite: 'lax', secure: process.env.NOD
 const noStore = { 'Cache-Control': 'no-store' }
 const authFailures = [400, 401, 403, 422]
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
-const portalPath = new RegExp(`^(?:access-admin(?:/status|/onboard)?|workspaces(?:/${uuid}(?:/work|/team|/objectives|/paye(?:/${uuid})?|/document-storage|(?:/engagements/${uuid})?/company-profile|(?:/engagements/${uuid})?/conversations(?:/${uuid})?|(?:/engagements/${uuid})?/documents(?:/types|/upload-entities|/uploads(?:/${uuid}/complete)?|/${uuid}/(?:download|metadata|review|replacements|timeline|comments)|/requests(?:/${uuid}/(?:comments|complete|repeat))?)?)?)?)$`, 'i')
+const portalPath = new RegExp(`^(?:access-admin(?:/status|/onboard)?|workspaces(?:/${uuid}(?:/work|/team|/objectives|/paye(?:/${uuid})?|/document-storage|(?:/engagements/${uuid})?/company-profile|(?:/engagements/${uuid})?/conversations(?:/${uuid})?|(?:/engagements/${uuid})?/documents(?:/types|/upload-entities|/uploads(?:/${uuid}/complete)?|/${uuid}/(?:download|metadata|review|replacements|timeline|comments)|/requests(?:/${uuid}(?:/(?:comments|complete|repeat))?)?)?)?)?)$`, 'i')
 
 type Session = { access_token: string; refresh_token: string; expires_in: number }
 
@@ -128,10 +128,23 @@ async function relay(response: Response) {
     403: 'You do not have permission for this action.',
     404: 'This item is unavailable in your workspace.',
     409: 'This item changed or the operation conflicts with saved data. Reload and try again.',
+    415: 'Choose a file in the format specified by the document request.',
     422: 'Check the supplied information and try again.',
     429: 'Too many requests. Try again shortly.',
   }
-  return failure(messages[response.status] ?? 'The backend is temporarily unavailable.', response.status)
+  const code = (await response.json().catch(() => null))?.error
+  const reasons: Record<string, string> = {
+    invite_before_grant: 'Invite this email address before granting a workspace role.',
+    engagement_approval_requirements: 'Add an engagement scope and check the end date before approving.',
+    partner_membership_required: 'Choose a partner with an active membership in this firm.',
+    engagement_ended: 'This engagement has ended. Select an open engagement.',
+    invalid_engagement_dates: 'Enter a service scope and an end date later than the start date.',
+    access_target_not_found: 'The selected account or workspace is unavailable. Refresh the access records and select it again.',
+    access_change_conflict: 'These access records do not match. Check the firm, role, entity and assignment.',
+    access_admin_denied: 'Your administrator role does not allow this access change.',
+    invalid_access_change: 'Check the email address and the selected workspace and role.',
+  }
+  return failure(reasons[code] ?? messages[response.status] ?? 'The backend is temporarily unavailable.', response.status)
 }
 
 async function identity(path: string, request: NextRequest) {
@@ -141,13 +154,21 @@ async function identity(path: string, request: NextRequest) {
       if (!response.ok) return response
       const user = await response.json()
       const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY
-      return json({ email: user.email, publishableKey })
+      return json({ email: user.email, fullName: typeof user.user_metadata?.full_name === 'string' ? user.user_metadata.full_name : '', publishableKey })
     })
   }
   if (request.method !== 'POST') return failure('Method unavailable.', 405)
   const data = await body(request)
   const email = typeof data.email === 'string' ? data.email.trim() : ''
   const password = typeof data.password === 'string' ? data.password : ''
+  if (path === 'personal-details') {
+    const fullName = typeof data.full_name === 'string' ? data.full_name.trim() : ''
+    if (!fullName || fullName.length > 120) return failure('Enter a name of up to 120 characters.', 400)
+    return authenticated(request, async (token) => {
+      const response = await auth('user', { data: { full_name: fullName } }, token, 'PUT')
+      return response.ok ? json({ fullName }) : response
+    })
+  }
   if (path === 'sign-in' || path === 'admin-sign-in') {
     if (!email || !password || email.length > 254) return failure('Enter your email and password.', 400)
     const response = await auth('token?grant_type=password', { email, password })
@@ -193,7 +214,9 @@ async function identity(path: string, request: NextRequest) {
   }
   const token = request.cookies.get(recovery)?.value
   if (!token || password.length < 12) return failure('Verify your code and use at least 12 characters.', 400)
-  const response = await auth('user', { password }, token, 'PUT')
+  const fullName = typeof data.full_name === 'string' ? data.full_name.trim() : undefined
+  if (fullName !== undefined && (!fullName || fullName.length > 120)) return failure('Enter your full name.', 400)
+  const response = await auth('user', { password, ...(fullName ? { data: { full_name: fullName } } : {}) }, token, 'PUT')
   if (!response.ok) return relay(response)
   await auth('logout?scope=global', undefined, token).catch(() => undefined)
   return clear(json({}))
@@ -203,7 +226,7 @@ async function route(request: NextRequest, context: { params: Promise<{ path: st
   try {
     if (request.method !== 'GET' && !fromSameOrigin(request)) return failure('Request origin denied.', 403)
     const path = (await context.params).path.join('/')
-    if (['session', 'sign-in', 'admin-sign-in', 'sign-out', 'recover', 'verify-recovery', 'reset-password'].includes(path)) {
+    if (['personal-details', 'session', 'sign-in', 'admin-sign-in', 'sign-out', 'recover', 'verify-recovery', 'reset-password'].includes(path)) {
       return await identity(path, request)
     }
     if (!portalPath.test(path)) return failure('Endpoint unavailable.', 404)

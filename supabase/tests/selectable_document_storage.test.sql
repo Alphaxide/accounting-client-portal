@@ -29,11 +29,11 @@ insert into compliance_work.documents (id, organisation_id, legal_entity_id, per
   ('50000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
    '40000000-0000-4000-8000-000000000001', '2030-04-01', '2030-04-30');
 insert into compliance_work.document_versions
-  (id, organisation_id, document_id, version_number, original_filename, uploaded_by, content_type, size_bytes, scan_available_at)
+  (id, organisation_id, document_id, version_number, original_filename, uploaded_by, content_type, size_bytes)
 values
   ('60000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
    '50000000-0000-4000-8000-000000000001', 1, 'synthetic.csv',
-   '10000000-0000-4000-8000-000000000001', 'text/csv', 16, '-infinity');
+   '10000000-0000-4000-8000-000000000001', 'text/csv', 16);
 insert into storage.objects (bucket_id, name, metadata)
 select 'compliance-evidence', object_key, '{"size":16,"mimetype":"text/csv"}'
 from compliance_work.document_versions where id = '60000000-0000-4000-8000-000000000001';
@@ -60,16 +60,19 @@ select lives_ok($$ select public.select_document_storage('20000000-0000-4000-800
 reset role;
 
 update compliance_work.document_versions set uploaded_at = now() where id = '60000000-0000-4000-8000-000000000001';
-select is(public.claim_document_storage_transfer(), null::jsonb, 'A confirmed but unscanned upload cannot be copied');
+select is(public.claim_document_storage_transfer(), null::jsonb, 'A confirmed upload without a checksum cannot be copied');
 set local role authenticated;
 set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000001';
 select lives_ok($$ select public.select_document_storage('20000000-0000-4000-8000-000000000001', null) $$,
   'The owner can restore private Supabase as the default');
 reset role;
 
-create temp table storage_test_scan as select public.claim_document_scan() as job;
-select ok(public.finish_document_scan_hashed('60000000-0000-4000-8000-000000000001',
-  (select (job ->> 'lease')::uuid from storage_test_scan), 'clean', repeat('5', 64)), 'A clean scan stores the hash of the scanned bytes');
+-- Simulate a legacy upload whose checksum was recorded by the former scan worker.
+update compliance_work.document_versions set scan_sha256 = repeat('5', 64)
+where id = '60000000-0000-4000-8000-000000000001';
+select ok((select compliance_work.scanned_object_matches(version)
+  from compliance_work.document_versions as version where id = '60000000-0000-4000-8000-000000000001'),
+  'The confirmed version is tied to the stored object');
 create temp table storage_test_transfer as select public.claim_document_storage_transfer() as job;
 select is((select job ->> 'connection_id' from storage_test_transfer), '30000000-0000-4000-8000-000000000001',
   'An upload remains pinned to the destination selected at confirmation');

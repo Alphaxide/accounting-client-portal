@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(28);
+select plan(39);
 
 insert into auth.users (id) values
   ('10000000-0000-4000-8000-000000000001'), ('10000000-0000-4000-8000-000000000002'),
@@ -126,10 +126,50 @@ select is((select title from compliance_work.workspace_work_items(
   where id = '70000000-0000-4000-8000-000000000002'), 'Statement package',
   'The calendar and work items use the saved title');
 
+prepare revise_request(uuid, uuid, uuid, uuid, text, date, integer) as
+  select edit_document_request($1, $2, $3, $4, $5, 'Send statements for each account',
+    $6, 'low', $7);
+
+select ok(not has_function_privilege('authenticated',
+    'public.edit_document_request(uuid,uuid,uuid,uuid,text,text,date,text,integer)', 'execute'),
+  'Client sessions cannot supply their own actor to the edit RPC');
+select throws_ok($$ execute revise_request('10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
+  null, '70000000-0000-4000-8000-000000000002', 'Client edit', '2027-01-07', 0) $$,
+  'PT404', null, 'Clients cannot edit the request');
+select throws_ok($$ execute revise_request('10000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000003',
+  '50000000-0000-4000-8000-000000000002', '70000000-0000-4000-8000-000000000002', 'Other firm edit', '2027-01-07', 0) $$,
+  'PT404', null, 'Another firm covering the same entity cannot edit the request');
+select throws_ok($$ execute revise_request('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002',
+  '50000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000001', 'Closed request', null, 0) $$,
+  'PT409', null, 'Completed requests cannot be edited');
+select throws_ok($$ execute revise_request('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002',
+  '50000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002', 'Missing deadline', null, 0) $$,
+  'PT400', null, 'A monthly request must retain a deadline');
+select lives_ok($$ execute revise_request('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002',
+  '50000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002', ' Updated statement package ', '2027-01-07', 0) $$,
+  'The assigned firm can edit the current request');
+select lives_ok($$ execute revise_request('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002',
+  '50000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002', 'Updated statement package', '2027-01-07', 0) $$,
+  'An identical retry succeeds');
+select throws_ok($$ execute revise_request('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002',
+  '50000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002', 'Stale edit', '2027-01-07', 0) $$,
+  'PT409', null, 'A stale edit cannot overwrite the saved details');
+select ok(list_document_requests('10000000-0000-4000-8000-000000000001',
+  '20000000-0000-4000-8000-000000000001', null) #> '{requests,0}' @>
+  '{"id":"70000000-0000-4000-8000-000000000002","title":"Updated statement package",
+    "instructions":"Send statements for each account","due_on":"2027-01-07","priority":"low","edit_version":1}'::jsonb,
+  'The client sees the updated details on the original request and an identical retry leaves the version alone');
+select generate_monthly_document_requests('2027-01-01');
+select is((select min(due_on) from compliance_work.document_requests where series_request_id = '70000000-0000-4000-8000-000000000002'),
+  date '2027-01-20', 'Editing the original deadline preserves the monthly schedule');
+
 update public.client_engagements set status = 'suspended' where id = '50000000-0000-4000-8000-000000000001';
 select is(list_document_requests('10000000-0000-4000-8000-000000000002',
   '20000000-0000-4000-8000-000000000002', '50000000-0000-4000-8000-000000000001') -> 'requests',
   '[]'::jsonb, 'Suspension revokes firm access to request history');
+select throws_ok($$ execute revise_request('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002',
+  '50000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002', 'Suspended edit', '2027-01-07', 1) $$,
+  'PT404', null, 'Suspension revokes editing access');
 
 select * from finish();
 rollback;

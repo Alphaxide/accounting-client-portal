@@ -98,10 +98,59 @@ async fn change(
     State(supabase): State<Supabase>,
     headers: HeaderMap,
     Json(change): Json<AccessChange>,
-) -> Result<impl IntoResponse, AdminError> {
+) -> Result<Response, AdminError> {
     let token = bearer(&headers)?;
     supabase.verify_user(token).await?;
-    apply_change(&supabase, token, "change_access_admin", None, change).await
+    if change.operation == "create_partner" {
+        return create_partner(&supabase, token, change.input)
+            .await
+            .map(IntoResponse::into_response);
+    }
+    apply_change(&supabase, token, "change_access_admin", None, change)
+        .await
+        .map(IntoResponse::into_response)
+}
+
+async fn create_partner(
+    supabase: &Supabase,
+    token: &str,
+    input: Value,
+) -> Result<impl IntoResponse + use<>, AdminError> {
+    let firm = input["organisation_id"]
+        .as_str()
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or_else(|| AdminError::from_status(StatusCode::BAD_REQUEST))?
+        .to_string();
+    let administration = read_rpc(supabase.get("/rest/v1/rpc/read_access_admin", token)?).await?;
+    let organisations = administration["organisations"]
+        .as_array()
+        .ok_or_else(AdminError::unavailable)?;
+    if !organisations
+        .iter()
+        .any(|organisation| organisation["id"] == firm.as_str() && organisation["kind"] == "firm")
+    {
+        return Err(AdminError::from_status(StatusCode::NOT_FOUND));
+    }
+
+    let invitation = json!({
+        "operation": "invite",
+        "input": { "email": input["email"] }
+    });
+    let invitation_sent =
+        invite_if_needed(supabase, token, "change_access_admin", &invitation).await?;
+    let grant = json!({
+        "operation": "grant_membership",
+        "input": {
+            "email": input["email"],
+            "organisation_id": firm,
+            "role": "firm_partner_owner"
+        }
+    });
+    read_rpc(rpc(supabase, token, "change_access_admin", &grant)?).await?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({ "send_invite": invitation_sent })),
+    ))
 }
 
 async fn onboard(
@@ -111,31 +160,13 @@ async fn onboard(
 ) -> Result<impl IntoResponse, AdminError> {
     let token = bearer(&headers)?;
     supabase.verify_user(token).await?;
-    let validation = read_rpc(rpc(
+    invite_if_needed(
         &supabase,
         token,
         "check_client_onboarding",
         &json!({ "input": input }),
-    )?)
+    )
     .await?;
-    if validation["send_invite"] == true {
-        let email = validation["email"]
-            .as_str()
-            .ok_or_else(AdminError::unavailable)?;
-        // A competing request can create the account between validation and invitation.
-        if let Err(error) = send_invitation(&supabase, email).await {
-            let latest = read_rpc(rpc(
-                &supabase,
-                token,
-                "check_client_onboarding",
-                &json!({ "input": input }),
-            )?)
-            .await?;
-            if latest["send_invite"] != false {
-                return Err(error);
-            }
-        }
-    }
     let result = read_rpc(rpc(
         &supabase,
         token,
@@ -144,6 +175,30 @@ async fn onboard(
     )?)
     .await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
+}
+
+async fn invite_if_needed(
+    supabase: &Supabase,
+    token: &str,
+    check: &str,
+    input: &Value,
+) -> Result<bool, AdminError> {
+    let validation = read_rpc(rpc(supabase, token, check, input)?).await?;
+    if validation["send_invite"] != true {
+        return Ok(false);
+    }
+    let email = validation["email"]
+        .as_str()
+        .ok_or_else(AdminError::unavailable)?;
+    if let Err(error) = send_invitation(supabase, email).await {
+        // A competing request can create the account after validation.
+        let latest = read_rpc(rpc(supabase, token, check, input)?).await?;
+        if latest["send_invite"] != false {
+            return Err(error);
+        }
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 async fn read_objectives(
@@ -252,7 +307,24 @@ async fn read_rpc(request: reqwest::RequestBuilder) -> Result<Value, AdminError>
         .await
         .map_err(|_| AdminError::unavailable())?;
     if !response.status().is_success() {
-        return Err(AdminError::from_status(response.status()));
+        let status = response.status();
+        let body = response.json::<Value>().await.unwrap_or_default();
+        let code = match body["message"].as_str() {
+            Some(
+                "Invite this user before granting access"
+                | "An account is required before granting a role",
+            ) => "invite_before_grant",
+            Some("Approval requires a scope and an engagement that has not expired") => {
+                "engagement_approval_requirements"
+            }
+            Some("The partner needs an active membership in this firm") => {
+                "partner_membership_required"
+            }
+            Some("Ended engagements are read-only") => "engagement_ended",
+            Some("Enter valid engagement dates and a service scope") => "invalid_engagement_dates",
+            _ => return Err(AdminError::from_status(status)),
+        };
+        return Err(AdminError(status, code));
     }
     response.json().await.map_err(|_| AdminError::unavailable())
 }

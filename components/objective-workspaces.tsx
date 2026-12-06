@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ClipboardList } from 'lucide-react'
 import { formatDate, formatTime, portal, type DocumentRecord, type DocumentType, type Engagement, type RequestRecord } from '@/lib/portal'
+import { RequestFormatField, RequestPriorityField } from './portal-details'
 import { Empty, Feedback, Field, Panel, Status, field, primary, secondary } from './portal-ui'
 
 type ChecklistItem = DocumentType & {
@@ -84,10 +85,10 @@ function TypeCatalog({ types, busy, update }: {
   </Panel>
 }
 
-export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, requests, revision, selected, onSelect, onDocument, onRequest, onSaved }: {
+export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, requests, revision, selected, onSelect, onResolveEngagement, onDocument, onRequest, onSaved }: {
   workspace: string; documents: DocumentRecord[]; requests: RequestRecord[]; revision: number
   selectedEngagement?: string
-  selected: string; onSelect: (id: string) => void; onDocument: (doc: DocumentRecord) => void
+  selected: string; onResolveEngagement: (id: string) => void; onSelect: (id: string) => void; onDocument: (doc: DocumentRecord, version?: string) => void
   onRequest: (request: RequestRecord) => void; onSaved: () => void
 }) {
   const { data, error, busy, update } = useObjectives(workspace, revision)
@@ -105,6 +106,9 @@ export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, 
   const engagement = engagements.find((value) => value.id === engagementId) ?? engagements[0]
   const entityIds = new Set(engagements.flatMap((entry) => entry.entities.map((entity) => entity.id)))
   const types = (data?.types ?? []).filter((type) => !type.entity_ids?.length || type.entity_ids.some((id) => entityIds.has(id)))
+  useEffect(() => {
+    if (!selectedEngagement && objective) onResolveEngagement(objective.engagement_id)
+  }, [selectedEngagement, objective, onResolveEngagement])
   const complete = !!objective?.completed_at
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -120,6 +124,10 @@ export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, 
       setTemplate('custom')
     }
   }
+
+  if (!selectedEngagement && selected) return <Panel title="Workspace">
+    {error ? <Feedback>{error}</Feedback> : <Empty>{data && !objective ? 'This workspace is unavailable.' : 'Opening the linked workspace…'}</Empty>}
+  </Panel>
 
   return <div className="space-y-5">
     <div className="flex flex-wrap gap-2">
@@ -201,7 +209,7 @@ export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, 
 
 function WorkspaceItem({ item, objective, documents, linked, request, update, busy, onDocument, onRequest, onSaved }: {
   item: ChecklistItem; objective: Objective; documents: DocumentRecord[]; linked?: DocumentRecord; request?: RequestRecord; busy: boolean
-  update: ReturnType<typeof useObjectives>['update']; onDocument: (doc: DocumentRecord) => void
+  update: ReturnType<typeof useObjectives>['update']; onDocument: (doc: DocumentRecord, version?: string) => void
   onRequest: (request: RequestRecord) => void; onSaved: () => void
 }) {
   const [action, setAction] = useState<'link' | 'request'>()
@@ -230,7 +238,7 @@ function WorkspaceItem({ item, objective, documents, linked, request, update, bu
     {item.filename && <p>{item.filename} · Version {item.version_number}{item.expires_on && ' · Expires ' + formatDate(item.expires_on)}</p>}
     <div className="flex flex-wrap gap-2">
       {request && <button className={secondary} onClick={() => onRequest(request)}>View request {item.received > 0 && '· ' + item.received + ' received'}</button>}
-      {linked && <button className={secondary} onClick={() => onDocument(linked)}>{linked.version_id === item.version_id ? 'Open document' : 'View version history'}</button>}
+      {linked && <button className={secondary} onClick={() => onDocument(linked, complete || linked.version_id !== item.version_id ? item.version_id ?? undefined : undefined)}>{complete || linked.version_id !== item.version_id ? 'Open recorded version' : 'Open document'}</button>}
       {!complete && <>
         {objective.can_review && <button className={secondary} disabled={busy || !documents.length} onClick={() => {
           setVersionId(documents.some((doc) => doc.version_id === item.version_id) ? item.version_id! : '')
@@ -256,10 +264,18 @@ function WorkspaceItem({ item, objective, documents, linked, request, update, bu
           </select>
         </label>
         {item.metadata === 'expiry' && <Field label="Expiry date" name="expires_on" type="date" min={objective.period_end ?? objective.due_on ?? undefined} key={versionId} defaultValue={documents.find((doc) => doc.version_id === versionId)?.expires_on ?? item.expires_on ?? ''} required />}
-      </> : <label className="block font-medium">Instructions
-        <textarea name="instructions" key={item.id} className={field} required maxLength={2000}
-          defaultValue={'Please upload ' + item.name + ' for ' + objective.title + (reportingPeriod(objective) ? ' (' + reportingPeriod(objective) + ').' : '.')} />
-      </label>}
+      </> : <fieldset className="space-y-3" disabled={busy}>
+        <Field name="title" label="Request title" defaultValue={item.name} maxLength={140} required />
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field name="deadline" label="Deadline" type="date" defaultValue={objective.due_on ?? ''} min="1900-01-01" max="9999-12-31" required />
+          <RequestFormatField />
+          <RequestPriorityField />
+        </div>
+        <label className="block font-medium">Instructions
+          <textarea name="instructions" className={field} required maxLength={2000}
+            defaultValue={'Please upload ' + item.name + ' for ' + objective.title + (reportingPeriod(objective) ? ' (' + reportingPeriod(objective) + ').' : '.')} />
+        </label>
+      </fieldset>}
       <button className={primary} disabled={busy}>{action === 'link' ? 'Save link' : 'Send request'}</button>
     </form>}
   </div>

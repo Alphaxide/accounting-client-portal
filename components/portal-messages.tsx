@@ -9,8 +9,8 @@ import { RequestsView } from './portal-views'
 type Conversation = { id: string; path: string; scope: string; client_name: string; firm_name: string; entity_name: string; entity_id: string; service_scope: string }
 type Page = { items: Comment[]; has_more: boolean }
 
-export function MessagesView({ workspace, engagements, requests, documents, today, onRequest, onDocument }: {
-  workspace: Workspace; engagements: Engagement[]; requests: RequestRecord[]; documents: DocumentRecord[]; today: string
+export function MessagesView({ workspace, engagements, engagementId, requests, documents, today, onRequest, onDocument }: {
+  workspace: Workspace; engagementId?: string; engagements: Engagement[]; requests: RequestRecord[]; documents: DocumentRecord[]; today: string
   onRequest: (request: RequestRecord) => void; onDocument: (document: DocumentRecord) => void
 }) {
   const [mode, setMode] = useState<'messages' | 'requests'>('messages')
@@ -21,7 +21,7 @@ export function MessagesView({ workspace, engagements, requests, documents, toda
   const root = 'workspaces/' + workspace.id
   useEffect(() => {
     const controller = new AbortController()
-    const scopes = workspace.kind === 'client' ? [root] : engagements.filter((item) => item.can_review_documents)
+    const scopes = workspace.kind === 'client' ? [root] : engagements.filter((item) => item.can_review_documents && item.id === engagementId)
       .map((item) => root + '/engagements/' + item.id)
     Promise.all(scopes.map(async (scope) => {
       const path = scope + '/conversations'
@@ -33,7 +33,7 @@ export function MessagesView({ workspace, engagements, requests, documents, toda
       setSelected((previous) => items.some((item) => item.id === previous) ? previous : items[0]?.id ?? '')
     }).catch((error: Error) => { if (!controller.signal.aborted) setError(error.message) })
     return () => controller.abort()
-  }, [workspace.kind, root, engagements])
+  }, [workspace.kind, root, engagements, engagementId])
 
   return <div className="space-y-5">
     <div className="flex flex-wrap gap-2"><button className={mode === 'messages' ? primary : secondary} onClick={() => setMode('messages')}>Conversations</button>
@@ -47,7 +47,7 @@ export function MessagesView({ workspace, engagements, requests, documents, toda
             {workspace.kind === 'client' ? item.firm_name : item.client_name} · {item.entity_name} · {item.service_scope}
           </option>)}
         </select>}>
-        {selectedConversation && <Thread key={selectedConversation.path} path={selectedConversation.path}
+        {selectedConversation && <Thread key={selectedConversation.path} path={selectedConversation.path} recipient={workspace.kind === 'client' ? selectedConversation.firm_name : selectedConversation.client_name}
           onDocument={onDocument} documents={documents.filter((doc) =>
             doc.scope === selectedConversation.scope && doc.entity_id === selectedConversation.entity_id)} />}
         {!conversations && !error && <Empty>Loading conversations…</Empty>}
@@ -57,8 +57,8 @@ export function MessagesView({ workspace, engagements, requests, documents, toda
   </div>
 }
 
-function Thread({ path, documents, onDocument }: {
-  path: string; documents: DocumentRecord[]; onDocument: (document: DocumentRecord) => void
+function Thread({ path, recipient, documents, onDocument }: {
+  path: string; recipient: string; documents: DocumentRecord[]; onDocument: (document: DocumentRecord) => void
 }) {
   const [messages, setMessages] = useState<Comment[] | null>(null)
   const [older, setOlder] = useState(false)
@@ -127,7 +127,7 @@ function Thread({ path, documents, onDocument }: {
       <p className="mt-2 text-[10px] text-[#777770]">{formatTime(item.created_at)}</p>
     </article>
     })}
-    <form className="space-y-2 border-t border-[#eeeeea] pt-3" onSubmit={send}>
+    <form className="space-y-2 border-t border-[#eeeeea] pt-3" onSubmit={send}><p className="text-xs font-medium">To {recipient}</p>
       {documents.length > 0 && <label className="flex items-center gap-2 text-xs font-medium">
         <Paperclip size={15} /><span className="shrink-0">Attach a document</span>
         <select value={attachment} className={field} disabled={busy}

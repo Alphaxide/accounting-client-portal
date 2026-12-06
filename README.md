@@ -50,17 +50,47 @@ authorised workspaces.
 
 ### Document uploads and email
 
-Uploaded documents are available to permitted workspace members immediately
-after upload. Downloads use short-lived signed links to private storage.
+Uploaded documents are available to permitted workspace members as soon as the
+portal confirms the stored file. Confirmation checks storage metadata.
+Downloads use short-lived signed links to private storage.
 
 Configure the hosted Auth Site URL, delivery settings, and the invitation
 and recovery templates in `supabase/templates` for the deployed portal.
 The templates link recipients to the portal's code entry form.
 
-The storage settings screen selects provisioned destinations. Google Drive,
-Google Cloud Storage, and Microsoft OneDrive use the Rust worker's configured
-provider credentials. The other provider cards identify integrations that
-require implementation. Private Supabase Storage is the default.
+Private Supabase Storage is the default. External storage settings are
+temporarily hidden from the portal.
+
+### Document request notifications
+
+Ledgerly emails clients when their firm creates a document request, asks for
+changes to an upload, replies on the request, or marks it complete. Monthly
+requests use the same flow. The firm member who created a request receives
+emails for client replies and uploads. Open requests still waiting for files
+get one reminder the day before the due date, using Nairobi time. The emails
+link to the portal and leave request details and attachments there.
+
+Apply the request email migrations to the environment's Supabase database.
+Set these variables on the Rust API, using its secret configuration in
+production or `apps/api/.env.local` for local development:
+
+```dotenv
+RESEND_API_KEY=
+RESEND_EMAIL=your-resend-account@example.com
+PORTAL_PUBLIC_URL=http://127.0.0.1:3000
+```
+
+The default sender is `Ledgerly <onboarding@resend.dev>`. In this mode the
+worker only claims jobs addressed to `RESEND_EMAIL`, which must be the email
+address on the Resend account. For production, set `RESEND_FROM_EMAIL` to an
+address on a verified Resend domain and set `PORTAL_PUBLIC_URL` to the portal
+URL recipients can reach.
+
+Load the local environment file into the Rust process when starting it. The
+worker uses the existing server-only `SUPABASE_UPLOAD_SECRET_KEY` for queue
+access. It retries temporary delivery failures using a stable Resend
+idempotency key. The database retains outcomes for 30 days. Supabase Auth
+continues to handle invitations and password recovery.
 
 ### Verification
 
@@ -68,6 +98,15 @@ require implementation. Private Supabase Storage is the default.
 cargo test --locked --manifest-path apps/api/Cargo.toml
 npx tsc --noEmit
 supabase test db
+```
+
+Run the browser regression suite against a production build. The tests start
+the app locally and use fixture responses for the portal API and storage.
+
+```bash
+pnpm exec playwright install chromium
+pnpm build
+pnpm test:e2e
 ```
 
 ### Staging and production rollout

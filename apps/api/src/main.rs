@@ -16,6 +16,7 @@ mod conversations;
 mod document_storage;
 mod documents;
 mod obligations;
+mod request_email;
 mod workspace_work;
 
 #[derive(Clone)]
@@ -373,6 +374,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .parse()?;
     let listener = tokio::net::TcpListener::bind(address).await?;
     eprintln!("Ledgerly API listening on {}", listener.local_addr()?);
+    request_email::start(supabase.clone());
     axum::serve(
         listener,
         router(supabase.clone())

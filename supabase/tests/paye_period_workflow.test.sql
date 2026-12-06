@@ -35,18 +35,17 @@ create temp table pilot_files on commit drop as
 select item.label, version.id
 from (values ('Payroll', 1, '2024-02-01', '2024-02-29'), ('Receipt', 1, '2024-02-01', '2024-02-29'),
   ('Other entity', 2, '2024-02-01', '2024-02-29'), ('Other month', 1, '2024-03-01', '2024-03-31'),
-  ('Pending', 1, '2024-02-01', '2024-02-29')) as item(label, entity, period_start, period_end)
+  ('Unconfirmed', 1, '2024-02-01', '2024-02-29')) as item(label, entity, period_start, period_end)
 cross join lateral compliance_work.register_document('20000000-0000-4000-8000-000000000001',
   ('30000000-0000-4000-8000-00000000000' || item.entity)::uuid, item.period_start::date, item.period_end::date,
   item.label || '.csv', '10000000-0000-4000-8000-000000000001') as version;
 insert into storage.objects (bucket_id, name, metadata)
 select 'compliance-evidence', version.object_key, '{"size":12,"mimetype":"text/csv"}'
 from compliance_work.document_versions as version join pilot_files using (id);
-update compliance_work.document_versions as version set uploaded_at = now(), size_bytes = 12, content_type = 'text/csv',
-  scan_status = case when file.label = 'Pending' then 'pending' else 'clean' end, scan_object_id = object.id, scan_object_version = object.version
-from pilot_files as file, storage.objects as object where version.id = file.id and object.name = version.object_key;
+update compliance_work.document_versions as version set uploaded_at = now(), size_bytes = 12, content_type = 'text/csv'
+from pilot_files as file where version.id = file.id and file.label <> 'Unconfirmed';
 insert into compliance_work.document_reviews (version_id, reviewer_id, decision)
-select id, '10000000-0000-4000-8000-000000000002', 'approved' from pilot_files where label <> 'Pending';
+select id, '10000000-0000-4000-8000-000000000002', 'approved' from pilot_files where label <> 'Unconfirmed';
 
 create temp table fixture_period (id uuid);
 grant select on pilot_files, fixture_period to authenticated;
@@ -81,7 +80,7 @@ select is((select read_paye_period('20000000-0000-4000-8000-000000000001', id) -
   '2024-03-12', 'Computes the due date from the published fixture rule');
 select throws_ok($$ execute link_file('payroll','Other entity') $$, 'PT409', null, 'Cross-entity evidence is blocked');
 select throws_ok($$ execute link_file('payroll','Other month') $$, 'PT409', null, 'Evidence must match the full reporting period');
-select throws_ok($$ execute link_file('payroll','Pending') $$, 'PT409', null, 'Evidence must be scanned and approved');
+select throws_ok($$ execute link_file('payroll','Unconfirmed') $$, 'PT409', null, 'Evidence must be confirmed and approved');
 select throws_ok($$ execute change_period('submit','{}') $$, 'PT409', null, 'Cannot submit without evidence and reconciliation');
 select lives_ok($$ execute link_file('payroll','Payroll') $$, 'The preparer can link approved preparation evidence');
 select throws_ok($$ execute change_period('reconcile','{"payroll_total":"100","return_total":"99","note":"Fixture"}') $$,

@@ -1,14 +1,27 @@
 'use client'
 
-import { useEffect, useState, type FormEvent } from 'react'
-import { AlertTriangle, ArrowUpRight, Building2, CalendarDays, CheckCircle2, Clock3, Cloud, Download, FileText, Files, History, Plus, Search, SlidersHorizontal, UploadCloud, Users } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { AlertTriangle, ArrowUpRight, Building2, CalendarDays, CheckCircle2, Clock3, Download, FileText, Files, History, Plus, Search, SlidersHorizontal, UploadCloud, Users } from 'lucide-react'
 import {
   documentStatus, exportRegister, formatDate, formatSize, formatTime, portal, requestStatus, todayInNairobi,
-  type DocumentRecord, type Engagement, type RequestRecord, type Work, type WorkItem, type Workspace, type WorkspaceData,
+  type DocumentRecord, type Engagement, type RequestRecord, type Work, type WorkItem, type WorkspaceData,
 } from '@/lib/portal'
 import { Empty, Feedback, Field, Panel, Stat, Status, field, panel, primary, secondary } from './portal-ui'
 
-export type View = 'overview' | 'workspaces' | 'clients' | 'documents' | 'requests' | 'tasks' | 'reports' | 'messages' | 'integrations' | 'admin'
+export type View = 'overview' | 'workspaces' | 'clients' | 'documents' | 'requests' | 'tasks' | 'reports' | 'messages' | 'admin'
+
+function documentType(category: string | null) {
+  return category?.trim() || 'Unclassified'
+}
+
+function sortedOptions(values: string[]) {
+  return [...new Set(values)].sort((a, b) => a.localeCompare(b))
+}
+
+function fileFormat(filename: string) {
+  const extension = /\.([a-z0-9]+)$/i.exec(filename)?.[1].toUpperCase()
+  return extension === 'JPG' ? 'JPEG' : extension ?? 'Unknown format'
+}
 
 function DocumentRows({ documents, onSelect }: { documents: DocumentRecord[]; onSelect: (doc: DocumentRecord) => void }) {
   if (!documents.length) return <Empty>No documents match these filters.</Empty>
@@ -27,24 +40,39 @@ export function DocumentsView({ documents, isClient, search, onSearch, onSelect,
   onSelect: (doc: DocumentRecord) => void; onUpload?: () => void
 }) {
   const [status, setStatus] = useState('')
+  const [type, setType] = useState('')
+  const [format, setFormat] = useState('')
   const [more, setMore] = useState(false)
   const [period, setPeriod] = useState('')
   const query = search.trim().toLowerCase()
   const filtered = documents.filter((doc) => (!status || documentStatus(doc) === status) &&
+    (!type || documentType(doc.category) === type) && (!format || fileFormat(doc.filename) === format) &&
     (!query || [doc.filename, doc.client, doc.entity_name, doc.category, doc.document_id].some((value) => value?.toLowerCase().includes(query))) &&
     (!period || doc.period_end >= period + '-01' && doc.period_start.slice(0, 7) <= period))
   return <div className="space-y-5">
-    <div className={panel + ' flex flex-col gap-3 p-4 sm:flex-row'}>
-      <div className="relative flex-1"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9b9b93]" size={16} />
+    <div className={panel + ' flex flex-col gap-3 p-4 sm:flex-row sm:flex-wrap'}>
+      <div className="relative flex-1 sm:min-w-48"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9b9b93]" size={16} />
         <input aria-label="Search documents" value={search} onChange={(event) => onSearch(event.target.value)}
           placeholder="Search documents, clients, categories..." className="h-10 w-full rounded-lg border border-[#e3e3de] bg-[#fafaf8] pl-9 pr-3 text-xs outline-none" /></div>
       <select aria-label="Document status" value={status} onChange={(event) => setStatus(event.target.value)} className={field + ' sm:mt-0 sm:w-auto'}>
         <option value="">All statuses</option>{['Approved', 'Uploaded', 'Rejected', 'Unavailable'].map((value) => <option key={value}>{value}</option>)}
       </select>
-      <button className={secondary} aria-expanded={more} onClick={() => setMore(!more)}><SlidersHorizontal size={15} /> More filters</button>
+      <select aria-label="Document type" value={type} onChange={(event) => setType(event.target.value)} className={field + ' sm:mt-0 sm:w-auto'}>
+        <option value="">All document types</option>
+        {sortedOptions(documents.map((doc) => documentType(doc.category))).map((value) => <option key={value}>{value}</option>)}
+      </select>
+      <button className={secondary} aria-expanded={more} onClick={() => setMore(!more)}><SlidersHorizontal size={15} /> More filters{(format || period) ? ' (active)' : ''}</button>
       {onUpload && <button className={primary} onClick={onUpload}><UploadCloud size={15} /> Upload</button>}
     </div>
-    {more && <div className={panel + ' p-4'}><Field label="Reporting month" type="month" value={period} onChange={(event) => setPeriod(event.target.value)} /></div>}
+    {more && <div className={panel + ' grid gap-3 p-4 sm:grid-cols-2'}>
+      <Field label="Reporting month" type="month" value={period} onChange={(event) => setPeriod(event.target.value)} />
+      <label className="block text-xs font-medium">File format
+        <select value={format} onChange={(event) => setFormat(event.target.value)} className={field}>
+          <option value="">All file formats</option>
+          {sortedOptions(documents.map((doc) => fileFormat(doc.filename))).map((value) => <option key={value}>{value}</option>)}
+        </select>
+      </label>
+    </div>}
     <Panel title={isClient ? 'My documents' : 'All documents'} detail={filtered.length + ' records'}
       action={<button className={secondary} onClick={() => exportRegister(filtered)}><Download size={14} /> Export</button>}>
       {isClient || !filtered.length ? <DocumentRows documents={filtered} onSelect={onSelect} /> : <div className="overflow-x-auto">
@@ -72,11 +100,13 @@ export function RequestsView({ requests, today, onSelect, onCreate, onlyMessages
   requests: RequestRecord[]; today: string; onSelect: (request: RequestRecord) => void; onCreate?: () => void; onlyMessages?: boolean
 }) {
   const [filter, setFilter] = useState('All requests')
+  const [type, setType] = useState('')
   const [query, setQuery] = useState('')
   const totalComplete = requests.filter((request) => !!request.completed_at).length
   const overdue = requests.filter((request) => requestStatus(request, today) === 'Overdue').length
   const rows = requests.filter((request) =>
     (filter === 'All requests' || filter === 'Monthly' && (request.repeat_monthly || request.series_request_id) || filter === requestStatus(request, today)) &&
+    (!type || documentType(request.category) === type) &&
     (!query.trim() || [request.title, request.client_name, request.category].some((value) => value?.toLowerCase().includes(query.trim().toLowerCase()))))
   return <div className="space-y-5">
     {!onlyMessages && <div className="grid gap-4 sm:grid-cols-3">
@@ -87,10 +117,14 @@ export function RequestsView({ requests, today, onSelect, onCreate, onlyMessages
     <Panel title={onlyMessages ? 'Messages with your accounting team' : 'Document requests'}
       detail={onlyMessages ? 'Open a request to read and send replies.' : undefined}
       action={onCreate && <button className={primary} onClick={onCreate}><Plus size={15} /> Create request</button>}>
-      <div className="grid gap-3 px-5 py-3 sm:grid-cols-[1fr_auto]">
+      <div className="grid gap-3 px-5 py-3 sm:grid-cols-[1fr_auto_auto]">
         <input className={field} placeholder="Search requests" aria-label="Search requests" value={query} onChange={(event) => setQuery(event.target.value)} />
         <select aria-label="Filter requests" className={field} value={filter} onChange={(event) => setFilter(event.target.value)}>
           {['All requests', 'Open', 'In progress', 'Overdue', 'Complete', 'Monthly'].map((value) => <option key={value}>{value}</option>)}
+        </select>
+        <select aria-label="Request document type" className={field} value={type} onChange={(event) => setType(event.target.value)}>
+          <option value="">All document types</option>
+          {sortedOptions(requests.map((request) => documentType(request.category))).map((value) => <option key={value}>{value}</option>)}
         </select>
       </div>
       {!rows.length && <Empty>{onlyMessages ? 'No request conversations yet.' : 'No requests match these filters.'}</Empty>}
@@ -114,7 +148,7 @@ export function ClientsView({ engagements, documents, requests, onOpen }: {
   return <div className="space-y-5">
     <div className="grid gap-4 sm:grid-cols-3">
       <Stat label="Assigned clients" value={new Set(engagements.map((item) => item.client_name)).size} icon={Users} />
-      <Stat label="Active engagements" value={engagements.length} icon={Building2} />
+      <Stat label="Active engagements" value={new Set(engagements.map((item) => item.client_id)).size} icon={Building2} />
       <Stat label="Open requests" value={requests.filter((request) => !request.completed_at).length} icon={Files} />
     </div>
     {!engagements.length && <Panel title="Clients"><Empty>No active client engagements are assigned to you.</Empty></Panel>}
@@ -141,7 +175,6 @@ export function FirmPortfolioView({ engagements, documents, requests, work, onOp
   onOpen: (engagement: string) => void
 }) {
   const openRequests = requests.filter((request) => !request.completed_at)
-  const portfolio = new Map((work?.portfolio ?? []).map((item) => [item.client_id, item]))
   return <div className="space-y-5">
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
       <Stat label="Businesses" value={engagements.length} icon={Building2} />
@@ -150,11 +183,11 @@ export function FirmPortfolioView({ engagements, documents, requests, work, onOp
       <Stat label="Overdue tasks" value={work?.counts.overdue ?? 0} icon={AlertTriangle} />
     </div>
     <Panel title="Choose a business" detail="Open a business to view its documents, requests, or tasks.">
-      {!engagements.length ? <Empty>No businesses are assigned to this firm.</Empty> : <div className="grid gap-4 p-4 md:grid-cols-2 xl:grid-cols-3">
+      {!engagements.length ? <Empty>Ask your administrator to assign you to a client engagement.</Empty> : <div className="grid gap-4 p-4 md:grid-cols-2 xl:grid-cols-3">
         {engagements.map((engagement) => {
           const clientDocuments = documents.filter((doc) => doc.scope.endsWith('/' + engagement.id))
           const clientRequests = requests.filter((request) => request.scope.endsWith('/' + engagement.id))
-          const tasks = portfolio.get(engagement.client_id)
+          const tasks = work?.engagement_counts?.[engagement.id]
           return <button type="button" key={engagement.id} onClick={() => onOpen(engagement.id)}
             className={panel + ' w-full p-5 text-left transition hover:border-[#b7d9b1] hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-[#8bcf7e]'}>
             <div className="flex items-start gap-3"><Building2 size={19} className="mt-0.5 text-[#669e60]" />
@@ -164,8 +197,8 @@ export function FirmPortfolioView({ engagements, documents, requests, work, onOp
             <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
               <span>{clientDocuments.length} documents</span>
               <span>{clientRequests.filter((request) => !request.completed_at).length} open requests</span>
-              <span>{tasks?.active ?? 0} pending tasks</span>
-              <span>{tasks?.overdue ?? 0} overdue</span>
+              <span>{work?.engagement_counts ? tasks?.active ?? 0 : '—'} pending tasks</span>
+              <span>{work?.engagement_counts ? tasks?.overdue ?? 0 : '—'} overdue</span>
             </div>
             <p className="mt-4 text-[11px] font-semibold text-[#168708]">Open business workspace <ArrowUpRight size={13} className="ml-1 inline" /></p>
           </button>
@@ -180,28 +213,24 @@ export function FirmBusinessDirectory({ section, engagements, documents, request
   today: string; onOpen: (engagement: string, view: View) => void
 }) {
   const [query, setQuery] = useState('')
-  const grouped = new Map<string, Engagement[]>()
-  for (const engagement of engagements) grouped.set(engagement.client_id, [...(grouped.get(engagement.client_id) ?? []), engagement])
-  const businesses = [...grouped.entries()].map(([clientId, assigned]) => {
-    const ids = new Set(assigned.map((engagement) => engagement.id))
-    const docs = documents.filter((doc) => assigned.some((engagement) => doc.scope.endsWith('/' + engagement.id)))
-    const clientRequests = requests.filter((request) => assigned.some((engagement) => request.scope.endsWith('/' + engagement.id)))
-    const tasks = work?.portfolio?.find((entry) => entry.client_id === clientId)
-    return { clientId, assigned, docs, requests: clientRequests, tasks,
-      name: assigned[0]?.client_name ?? 'Business',
-      searchText: [assigned[0]?.client_name, ...assigned.map((item) => item.service_scope), ...assigned.flatMap((item) => item.entities.map((entity) => entity.name))].join(' ').toLowerCase() }
+  const businesses = engagements.map((engagement) => {
+    const docs = documents.filter((doc) => doc.scope.endsWith('/' + engagement.id))
+    const clientRequests = requests.filter((request) => request.scope.endsWith('/' + engagement.id))
+    const tasks = work?.engagement_counts?.[engagement.id]
+    return { engagement, docs, requests: clientRequests, tasks, name: engagement.client_name,
+      searchText: [engagement.client_name, engagement.service_scope, ...engagement.entities.map((entity) => entity.name)].join(' ').toLowerCase() }
   }).filter((business) => business.searchText.includes(query.trim().toLowerCase()))
   const titles: Partial<Record<View, string>> = { clients: 'Businesses', documents: 'Business documents', requests: 'Business requests', tasks: 'Business tasks', reports: 'Business reports', messages: 'Business messages', workspaces: 'Business workspaces' }
   const title = titles[section] ?? 'Businesses'
 
   return <div className="space-y-5">
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-      <Stat label="Businesses" value={businesses.length} icon={Building2} />
+      <Stat label="Businesses" value={new Set(engagements.map((engagement) => engagement.client_id)).size} icon={Building2} />
       <Stat label="Documents" value={documents.length} icon={Files} />
       <Stat label="Open requests" value={requests.filter((request) => !request.completed_at).length} icon={CalendarDays} />
       <Stat label="Pending tasks" value={work?.counts.active ?? 0} icon={Clock3} />
     </div>
-    <Panel title={title} detail="Choose a business to open its workspace. Counts reflect its assigned records.">
+    <Panel title={title} detail="Choose a client engagement to open its records.">
       <div className="border-b border-[#eeeeea] p-4">
         <label className="relative block"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9b9b93]" size={16} />
           <input aria-label="Search businesses" value={query} onChange={(event) => setQuery(event.target.value)}
@@ -215,14 +244,14 @@ export function FirmBusinessDirectory({ section, engagements, documents, request
           const reviewed = business.docs.filter((doc) => !!doc.decision).length
           const conversations = business.requests.filter((request) => request.comments.length > 0).length
           const target = section === 'clients' ? 'overview' : section
-          return <button type="button" key={business.clientId} onClick={() => onOpen(business.assigned[0].id, target)}
+          return <button type="button" key={business.engagement.id} onClick={() => onOpen(business.engagement.id, target)}
             className="grid w-full gap-4 px-5 py-4 text-left transition hover:bg-white/75 hover:backdrop-blur-xl focus:bg-[#eff8ed] focus:outline-none md:grid-cols-[minmax(180px,1.4fr)_repeat(4,minmax(90px,0.7fr))_auto] md:items-center">
             <span className="min-w-0"><strong className="block truncate text-sm">{business.name}</strong>
-              <span className="mt-1 block truncate text-[11px] text-[#777770]">{business.assigned.map((item) => item.service_scope).join(' · ')}</span>
-              <span className="mt-1 block truncate text-[10px] text-[#8a8a82]">{business.assigned.flatMap((item) => item.entities.map((entity) => entity.name)).filter((name, index, all) => all.indexOf(name) === index).join(' · ')}</span></span>
+              <span className="mt-1 block truncate text-[11px] text-[#777770]">{business.engagement.service_scope}</span>
+              <span className="mt-1 block truncate text-[10px] text-[#8a8a82]">{business.engagement.entities.map((entity) => entity.name).filter((name, index, all) => all.indexOf(name) === index).join(' · ')}</span></span>
             <span><strong className="block text-sm">{business.docs.length}</strong><span className="text-[10px] text-[#777770]">Documents</span></span>
             <span><strong className="block text-sm">{open.length}</strong><span className="text-[10px] text-[#777770]">Open requests</span></span>
-            <span><strong className="block text-sm">{business.tasks?.active ?? 0}</strong><span className="text-[10px] text-[#777770]">Pending tasks</span></span>
+            <span><strong className="block text-sm">{work?.engagement_counts ? business.tasks?.active ?? 0 : '—'}</strong><span className="text-[10px] text-[#777770]">Pending tasks</span></span>
             <span><strong className="block text-sm">{section === 'messages' ? conversations : section === 'reports' ? reviewed : overdue.length}</strong>
               <span className="text-[10px] text-[#777770]">{section === 'messages' ? 'Request threads' : section === 'reports' ? 'Reviewed docs' : 'Overdue requests'}</span></span>
             <span className="text-[11px] font-semibold text-[#168708]">Open <ArrowUpRight size={13} className="ml-1 inline" /></span>
@@ -383,6 +412,20 @@ export function TasksView({ workspace, engagementId, summary, revision, onTask }
 
   const days = month ? new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate() : 0
   const first = month ? new Date(month + '-01').getUTCDay() : 0
+  const [monthCounts, setMonthCounts] = useState<Record<string, number> | null>(null)
+  const [calendarError, setCalendarError] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    if (mode === 'calendar') return
+    const query = new URLSearchParams({ view_name: 'calendar', month_start: month + '-01' })
+    if (engagementId) query.set('engagement_id', engagementId)
+    setMonthCounts(null)
+    setCalendarError('')
+    portal<Work>('workspaces/' + workspace + '/work?' + query, { signal: controller.signal })
+      .then((value) => setMonthCounts(value.days))
+      .catch((problem: Error) => { if (!controller.signal.aborted) setCalendarError(problem.message) })
+    return () => controller.abort()
+  }, [workspace, engagementId, month, revision, mode])
   const visibleSummary = engagementId ? businessSummary : summary
   return <div className="space-y-5">
     <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
@@ -406,7 +449,7 @@ export function TasksView({ workspace, engagementId, summary, revision, onTask }
         {mode === 'tasks' ? 'Open calendar view' : 'Show task list'}
       </button>}>
         <div className="p-4">
-          <Field label="Calendar month" type="month" value={month} onChange={(event) => {
+          <Feedback>{mode === 'tasks' && calendarError}</Feedback><Field label="Calendar month" type="month" value={month} onChange={(event) => {
             const nextMonth = event.target.value
             if (nextMonth) update(() => { setMode('calendar'); setMonth(nextMonth); setDay('') })
           }} />
@@ -415,11 +458,12 @@ export function TasksView({ workspace, engagementId, summary, revision, onTask }
             {Array.from({ length: first }, (_, index) => <span key={'blank-' + index} />)}
             {Array.from({ length: days }, (_, index) => {
               const date = month + '-' + String(index + 1).padStart(2, '0')
-              const count = (mode === 'calendar' ? result?.days[date] : visibleSummary?.items.filter((item) => item.due_on === date).length) ?? 0
-              return <button key={date} aria-label={formatDate(date) + ', ' + count + ' deadlines'} aria-pressed={day === date}
+              const daysInMonth = mode === 'calendar' ? result?.days : monthCounts
+              const count = daysInMonth ? daysInMonth[date] ?? 0 : undefined
+              return <button key={date} aria-label={formatDate(date) + ', ' + (count === undefined ? 'deadline count unavailable' : count + ' deadlines')} aria-pressed={day === date}
                 className={'min-h-9 rounded-lg border ' + (day === date ? 'border-[#14a800] bg-[#e8f5e5]' : 'border-[#eeeeea] hover:bg-[#f5f5f1]')}
                 onClick={() => update(() => { setMode('calendar'); setDay(date) })}>
-                {index + 1}{count > 0 && <span className="block text-[9px] text-[#168708]">{count}</span>}
+                {index + 1}{count !== undefined && count > 0 && <span className="block text-[9px] text-[#168708]">{count}</span>}
               </button>
             })}
           </div>
@@ -442,73 +486,12 @@ export function ReportsView({ documents, requests, allowExport = true }: { docum
       <Stat label="Average time to complete a request" value={average === null ? '—' : average.toFixed(1) + ' days'} icon={Clock3} />
       <Stat label="Rejection rate" value={percent(reviewed.filter((doc) => doc.decision === 'rejected').length, reviewed.length) + '%'} icon={AlertTriangle} />
     </div>
-    <Panel title="Document activity" action={allowExport && <button className={secondary} onClick={() => exportRegister(documents)}><Download size={15} /> Export report</button>}>
+    <Panel title="Document activity" action={allowExport && <button className={secondary} onClick={() => exportRegister(documents)}><Download size={15} /> Export document register</button>}>
       <div className="space-y-4 p-5">{statuses.map((status) => {
         const count = documents.filter((doc) => documentStatus(doc) === status).length
         return <div key={status}><div className="flex justify-between text-xs"><span>{status}</span><strong>{count}</strong></div>
           <progress className="mt-1 h-1.5 w-full accent-[#14a800]" max={Math.max(1, documents.length)} value={count} /></div>
       })}</div>
     </Panel>
-  </div>
-}
-
-type StorageSettings = {
-  selected: string | null
-  connections: { id: string; name: string; provider: string; enabled: boolean }[]
-  transfers: { copied: number; pending: number; failed: number; blocked: number }
-}
-const providers = [['google_drive', 'Google Drive'], ['google_cloud_storage', 'Google Cloud Storage'], ['google_sheets', 'Google Sheets'], ['dropbox', 'Dropbox'],
-  ['onedrive', 'Microsoft OneDrive'], ['sharepoint', 'SharePoint'], ['box', 'Box'], ['s3', 'Amazon S3']]
-
-export function IntegrationsView({ workspace }: { workspace: Workspace }) {
-  const [settings, setSettings] = useState<StorageSettings | null>(null)
-  const [selected, setSelected] = useState('')
-  const [error, setError] = useState('')
-  const [status, setStatus] = useState('')
-  const [busy, setBusy] = useState(false)
-  const path = 'workspaces/' + workspace.id + '/document-storage'
-  useEffect(() => {
-    const controller = new AbortController()
-    portal<StorageSettings>(path, { signal: controller.signal }).then((data) => { setSettings(data); setSelected(data.selected ?? '') })
-      .catch((error: Error) => { if (!controller.signal.aborted) setError(error.message) })
-    return () => controller.abort()
-  }, [path])
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setBusy(true); setError(''); setStatus('')
-    try {
-      await portal(path, { method: 'PUT', data: { selected_connection: selected || null } })
-      setSettings(await portal<StorageSettings>(path))
-      setStatus('Storage destination saved.')
-    } catch (error) {
-      setError((error as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return <div className="space-y-5">
-    <Feedback>{error}</Feedback>
-    <Panel title="Document storage" detail="New documents use the workspace’s selected destination.">
-      {settings ? <form onSubmit={save} className="space-y-4 p-5">
-        <label className="block text-xs font-medium">Storage destination<select className={field} value={selected} onChange={(event) => setSelected(event.target.value)}>
-          <option value="">Private Supabase storage</option>{settings.connections.map((item) => <option key={item.id} value={item.id} disabled={!item.enabled}>{item.name}</option>)}
-        </select></label>
-        <p className="text-xs text-[#777770]">{settings.transfers.copied} copied · {settings.transfers.pending} pending · {settings.transfers.failed} failed · {settings.transfers.blocked} blocked</p>
-        <button className={primary} disabled={busy || selected === (settings.selected ?? '')}>Save destination</button>
-        {status && <p role="status" className="text-xs text-[#168708]">{status}</p>}
-      </form> : !error && <Empty>Loading storage settings…</Empty>}
-    </Panel>
-    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-      {providers.map(([id, name]) => {
-        const connections = settings?.connections.filter((item) => item.provider === id && item.enabled) ?? []
-        return <section key={id} className={panel + ' space-y-3 p-5'}>
-          <div className="flex items-center gap-3"><Cloud size={20} className="text-[#669e60]" /><h2 className="text-sm font-semibold">{name}</h2></div>
-          {settings && <Status label={connections.length ? 'Connected' : 'Requires setup'} />}
-          {connections.map((item) => <button key={item.id} className={secondary} onClick={() => setSelected(item.id)}>{item.name}</button>)}
-        </section>
-      })}
-    </div>
   </div>
 }

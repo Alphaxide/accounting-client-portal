@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
-    routing::get,
+    routing::{get, put},
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -47,6 +47,8 @@ struct NewRequest {
     priority: Option<Priority>,
     repeat_monthly: Option<bool>,
     selected_type: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_format: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -55,6 +57,22 @@ enum Priority {
     Low,
     Medium,
     High,
+}
+
+#[derive(Deserialize, Serialize)]
+struct EditRequest {
+    title: String,
+    instructions: String,
+    deadline: Option<String>,
+    priority: Priority,
+    expected_version: u32,
+}
+
+#[derive(Serialize)]
+struct RequestEdit {
+    request_id: Uuid,
+    #[serde(flatten)]
+    edit: EditRequest,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -102,6 +120,10 @@ pub(super) fn routes() -> Router<Supabase> {
         .route(
             "/api/v1/workspaces/{workspace_id}/engagements/{engagement_id}/documents/requests",
             get(list).post(create),
+        )
+        .route(
+            "/api/v1/workspaces/{workspace_id}/engagements/{engagement_id}/documents/requests/{request_id}",
+            put(edit),
         )
         .route(
             "/api/v1/workspaces/{workspace_id}/engagements/{engagement_id}/documents/requests/{request_id}/comments",
@@ -165,6 +187,28 @@ async fn comment(
     )
     .await?;
     Ok((StatusCode::CREATED, [(header::CACHE_CONTROL, "no-store")]))
+}
+
+async fn edit(
+    State(supabase): State<Supabase>,
+    Path(path): Path<RequestPath>,
+    headers: HeaderMap,
+    Json(edit): Json<EditRequest>,
+) -> Result<impl IntoResponse, UploadError> {
+    let scope = path.scope(&supabase, &headers).await?;
+    let request_id = path
+        .request_id
+        .ok_or(UploadError::from_status(StatusCode::NOT_FOUND))?;
+    let updated: serde_json::Value = service_rpc(
+        &supabase,
+        "edit_document_request",
+        &WithScope {
+            scope,
+            body: RequestEdit { request_id, edit },
+        },
+    )
+    .await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(updated)))
 }
 
 async fn complete(

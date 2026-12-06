@@ -157,8 +157,8 @@ select results_eq($$
     '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001',
     (select result ->> 'document_id' from upload_result), '2030-04-01', '2030-04-30', 0
   )) as listed(item) order by item ->> 'filename'
-$$, $$ values ('corrected.csv'::text, 'true'::text, 'pending'::text), ('upload.csv', 'false', 'pending') $$,
-  'Both confirmed versions keep their reporting period and the replacement starts a fresh scan');
+$$, $$ values ('corrected.csv'::text, 'true'::text, 'clean'::text), ('upload.csv', 'false', 'clean') $$,
+  'Both confirmed versions keep their reporting period and are available immediately');
 select throws_ok($$ execute prepare_replacement('10000000-0000-4000-8000-000000000002',
   '20000000-0000-4000-8000-000000000001', '50000000-0000-4000-8000-000000000004') $$,
   'PT409', null, 'A fresh request must target the latest uploaded version');

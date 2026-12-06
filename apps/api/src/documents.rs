@@ -50,6 +50,7 @@ impl UploadError {
             StatusCode::FORBIDDEN => Self(status, "scope_denied"),
             StatusCode::NOT_FOUND => Self(status, "upload_not_found"),
             StatusCode::CONFLICT => Self(status, "upload_conflict"),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE => Self(status, "request_file_format_mismatch"),
             _ => Self::unavailable(),
         }
     }
