@@ -9,6 +9,7 @@ use axum::{
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::{ApiError, ErrorBody, Supabase, WorkspaceProvider, bearer};
@@ -239,6 +240,10 @@ struct SignedDownload {
 
 pub(crate) fn router(supabase: Supabase) -> Router {
     Router::new()
+        .route(
+            "/api/v1/workspaces/{id}/audit-archive/{audit_id}/{version_id}/download",
+            get(download_archive),
+        )
         .route("/api/v1/workspaces/{id}/documents", get(list))
         .route(
             "/api/v1/workspaces/{id}/documents/{version_id}/review",
@@ -408,6 +413,19 @@ async fn download_firm(
         target.document,
     )
     .await
+}
+
+async fn download_archive(
+    State(supabase): State<Supabase>,
+    Path((workspace_id, audit_id, version_id)): Path<(Uuid, Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, UploadError> {
+    let actor_id = supabase.verify_user(bearer(&headers)?).await?.id;
+    let request = json!({"actor_id": actor_id, "workspace_id": workspace_id,
+        "audit_id": audit_id, "version_id": version_id});
+    let target: FirmDownloadTarget =
+        service_rpc(&supabase, "delivery_archive_download", &request).await?;
+    download_grant(&supabase, target.organisation_id, version_id, target.document).await
 }
 
 async fn download_grant(

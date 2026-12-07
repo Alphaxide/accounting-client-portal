@@ -137,3 +137,39 @@ To learn more, take a look at the following resources:
 - [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
 - [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
 - [v0 Documentation](https://v0.app/docs) - learn about v0 and how to use it.
+
+### Audit work and shared tax filings
+
+Deploy the delivery migrations before releasing the matching API, web portal,
+or connected mobile build. Use synthetic firm and client accounts to review
+the complete handoff in staging.
+
+- **Audits** records acceptance, independence, the plan, procedures, trial
+  balance import, findings, and separate final sign-off. Upload the source CSV
+  before importing it and approve the final report before sign-off.
+- **Tax filings** uses one shared filing register per client entity. Existing
+  client PAYE periods remain available in their original workflow and appear
+  in the firm's register. New PAYE, VAT, withholding, and income-tax periods
+  can be opened individually or generated from an approved entity schedule.
+  Filing takes place in iTax. Record the acknowledgement and the payment
+  receipt as separate steps in Ledgerly.
+- **Messages** can link an exact file version or assign an action. **Tasks &
+  deadlines** includes those actions, audit work, objective deadlines, and
+  tax filings.
+
+### Audit record retention and recovery
+
+At sign-off the reviewer enters the retention date the firm has approved for
+that engagement. The portal records a signed snapshot and evidence index in
+**Reports → Signed audit archive**. An assigned firm member can retrieve the
+snapshot and the original report and evidence versions after engagement close.
+Revoking the firm membership or engagement assignment removes that access.
+The recorded date provides a review point. File disposal requires a separate
+authorized process.
+
+Include both PostgreSQL and private Storage in the environment's backup and
+restore plan. Restoring database rows alone does not restore document bytes.
+Test recovery on a separate environment and confirm that a signed report and
+its historical evidence can be opened and that an unassigned account cannot
+retrieve them. Retain the original object keys and validate stored metadata and
+version identity as part of the recovery check.

@@ -1,3 +1,4 @@
+mod delivery;
 mod paye;
 
 use axum::{
@@ -57,6 +58,7 @@ pub(crate) fn router(supabase: Supabase) -> Router {
             post(change_rule),
         )
         .merge(paye::routes())
+        .merge(delivery::routes())
         .with_state(supabase)
 }
 

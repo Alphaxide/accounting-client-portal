@@ -11,10 +11,11 @@ type ChecklistItem = DocumentType & {
   filename: string | null; document_id: string | null; version_number: number | null
   approved: boolean; received: number; can_remove: boolean; expires_on: string | null
 }
+type ExtraEvidence = { version_id: string; document_id: string; filename: string; approved: boolean }
 type Objective = {
   id: string; title: string; engagement_id: string; entity_id: string; entity_name: string; client_name: string
   period_start: string | null; period_end: string | null; due_on: string | null; completed_at: string | null
-  owner: string | null; can_request: boolean; can_review: boolean; can_approve: boolean; items: ChecklistItem[]
+  template: 'custom' | 'paye'; owner: string | null; can_request: boolean; can_review: boolean; can_approve: boolean; items: ChecklistItem[]
 }
 type Workspaces = { types: DocumentType[]; objectives: Objective[]; engagements: Engagement[] }
 
@@ -23,6 +24,7 @@ const metadataLabels = { none: 'No extra fields', period: 'Reporting period', ex
 function useObjectives(workspace: string, revision = 0) {
   const path = 'workspaces/' + workspace + '/objectives'
   const [data, setData] = useState<Workspaces>()
+  const [evidence, setEvidence] = useState<Record<string, ExtraEvidence[]>>({})
   const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -31,7 +33,10 @@ function useObjectives(workspace: string, revision = 0) {
 
   useEffect(() => {
     const controller = new AbortController()
-    portal<Workspaces>(path, { signal: controller.signal }).then((value) => {
+    const options = { signal: controller.signal }
+    Promise.all([portal<Workspaces>(path, options), portal<Record<string, ExtraEvidence[]>>(path.replace(/objectives$/, 'objective-delivery'), options)]).then(([value, files]) => {
+      if (controller.signal.aborted) return
+      setEvidence(files)
       setData(value)
       setLoadError('')
     }).catch((problem: Error) => {
@@ -45,7 +50,8 @@ function useObjectives(workspace: string, revision = 0) {
     mutating.current = true
     setBusy(true); setError('')
     try {
-      const result = await portal<{ id?: string }>(path, { data: { operation, input } })
+      const target = ['reassign', 'add_evidence', 'remove_evidence'].includes(operation) ? path.replace(/objectives$/, 'objective-delivery') : path
+      const result = await portal<{ id?: string }>(target, { data: { operation, input } })
       setRefresh((value) => value + 1)
       return result
     } catch (problem) {
@@ -56,7 +62,7 @@ function useObjectives(workspace: string, revision = 0) {
     }
   }
 
-  return { data, error: error || loadError, busy, update }
+  return { data, evidence, error: error || loadError, busy, update }
 }
 
 export function DocumentTypeCatalog({ workspace }: { workspace: string }) {
@@ -85,16 +91,16 @@ function TypeCatalog({ types, busy, update }: {
   </Panel>
 }
 
-export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, requests, revision, selected, onSelect, onResolveEngagement, onDocument, onRequest, onSaved }: {
+export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, requests, revision, selected, onSelect, onResolveEngagement, onTax, onDocument, onRequest, onSaved }: {
   workspace: string; documents: DocumentRecord[]; requests: RequestRecord[]; revision: number
   selectedEngagement?: string
   selected: string; onResolveEngagement: (id: string) => void; onSelect: (id: string) => void; onDocument: (doc: DocumentRecord, version?: string) => void
-  onRequest: (request: RequestRecord) => void; onSaved: () => void
+  onTax: () => void; onRequest: (request: RequestRecord) => void; onSaved: () => void
 }) {
-  const { data, error, busy, update } = useObjectives(workspace, revision)
+  const { data, evidence, error, busy, update } = useObjectives(workspace, revision)
   const [creating, setCreating] = useState(false)
-  const [template, setTemplate] = useState('custom')
   const [catalog, setCatalog] = useState(false)
+  const [reassign, setReassign] = useState(false)
   const [engagementId, setEngagementId] = useState('')
   const run = useRef<{ id: string; values: string } | null>(null)
   const engagements = (data?.engagements ?? []).filter((entry) => !selectedEngagement || entry.id === selectedEngagement).flatMap((entry) => {
@@ -113,7 +119,7 @@ export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, 
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const values = Object.fromEntries(new FormData(event.currentTarget))
+    const values = { ...Object.fromEntries(new FormData(event.currentTarget)), template: 'custom' }
     const serialized = JSON.stringify(values)
     if (run.current?.values !== serialized) run.current = { id: crypto.randomUUID(), values: serialized }
     const result = await update('create', { ...values, id: run.current.id })
@@ -121,7 +127,6 @@ export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, 
       onSelect(result.id)
       run.current = null
       setCreating(false)
-      setTemplate('custom')
     }
   }
 
@@ -142,9 +147,6 @@ export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, 
       <form onSubmit={create} className="space-y-4 p-5">
         <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
           <Field label="Objective" name="title" placeholder="Client onboarding or license renewal" maxLength={140} required />
-          <label className="block text-xs font-medium">Template<select name="template" className={field} value={template} onChange={(event) => setTemplate(event.target.value)}>
-            <option value="custom">Blank checklist</option><option value="paye">PAYE filing</option>
-          </select></label>
           <label className="block text-xs font-medium">Client engagement
             <select name="engagement_id" className={field} value={engagement.id} onChange={(event) => setEngagementId(event.target.value)}>
               {engagements.map((entry) => <option key={entry.id} value={entry.id}>{entry.client_name} · {entry.service_scope}</option>)}
@@ -153,8 +155,8 @@ export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, 
           <label className="block text-xs font-medium">Legal entity<select key={engagement.id} name="entity_id" className={field}>
             {engagement.entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
           </select></label>
-          <Field name="period_start" label="Period start" type="date" required={template === 'paye'} />
-          <Field name="period_end" label="Period end" type="date" required={template === 'paye'} />
+          <Field name="period_start" label="Period start" type="date" />
+          <Field name="period_end" label="Period end" type="date" />
           <Field name="due_on" label="Due date" type="date" />
         </fieldset>
         <button className={primary} disabled={busy}>Create workspace</button>
@@ -172,15 +174,29 @@ export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, 
       {data && selected && !objective && !busy && <Empty>This workspace is unavailable.</Empty>}
     </Panel>
     {objective && <Panel title={objective.title} detail={[objective.client_name, objective.entity_name, reportingPeriod(objective)].filter(Boolean).join(' · ')}>
+      {objective.template === 'paye' && <div className="px-5 pt-4"><button className={secondary} onClick={onTax}>Open shared tax register</button></div>}
+      {!complete && (objective.can_review || objective.can_approve) && <div className="space-y-2 px-5 pt-4">
+        <button className={secondary} type="button" onClick={() => setReassign(!reassign)}>Reassign owner</button>
+        {reassign && <form className="flex flex-wrap items-end gap-2" onSubmit={async (event) => {
+          event.preventDefault()
+          const values = Object.fromEntries(new FormData(event.currentTarget))
+          if (await update('reassign', { id: objective.id, ...values })) { setReassign(false); onSaved() }
+        }}>
+          <Field name="email" label="Engagement team member email" type="email" required />
+          <button className={secondary} disabled={busy}>Save owner</button>
+        </form>}
+      </div>}
       {objective.owner && <p className="px-5 pt-4 text-xs text-[#777770]">Owner · {objective.owner}</p>}
       {complete && <p className="p-5 text-xs">Completed {formatTime(objective.completed_at!)}. The file versions below were recorded at completion.</p>}
       {objective.items.map((item) => {
         const scoped = documents.filter((doc) => doc.entity_id === objective.entity_id && doc.scope.endsWith('/' + objective.engagement_id))
-        const candidates = scoped.filter((doc) => item.metadata !== 'period' || !objective.period_start || !objective.period_end ||
-          (doc.period_start <= objective.period_end && doc.period_end >= objective.period_start))
+        const candidates = scoped.filter((doc) =>
+          (doc.document_type_id ? doc.document_type_id === item.type_id : doc.category?.toLowerCase() === item.name.toLowerCase()) &&
+          (item.metadata !== 'period' || !objective.period_start || !objective.period_end ||
+            (doc.period_start === objective.period_start && doc.period_end === objective.period_end)))
         const linked = scoped.find((doc) => doc.document_id === item.document_id)
         const request = requests.find((value) => value.id === item.request_id)
-        return <WorkspaceItem key={item.id} item={item} objective={objective} documents={candidates} linked={linked} request={request}
+        return <WorkspaceItem key={item.id} item={item} objective={objective} documents={candidates} allDocuments={scoped} extra={evidence[item.id] ?? []} linked={linked} request={request}
           update={update} busy={busy} onDocument={onDocument} onRequest={onRequest} onSaved={onSaved} />
       })}
       {!complete && <div className="space-y-3 border-t border-[#f1f1ed] p-5">
@@ -196,7 +212,7 @@ export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, 
           </select></label>
           <button className={secondary} disabled={busy}>Add checklist item</button>
         </form>}
-        {objective.can_approve && <button className={primary} disabled={busy || !objective.items.length || !objective.items.every((item) => item.approved)}
+        {objective.can_approve && <button className={primary} disabled={busy || !objective.items.length || !objective.items.every((item) => item.approved && (evidence[item.id] ?? []).every((file) => file.approved))}
           onClick={async () => {
             if (window.confirm('Complete this workspace and record the selected file versions?') &&
               await update('complete', { id: objective.id })) onSaved()
@@ -207,17 +223,15 @@ export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, 
   </div>
 }
 
-function WorkspaceItem({ item, objective, documents, linked, request, update, busy, onDocument, onRequest, onSaved }: {
-  item: ChecklistItem; objective: Objective; documents: DocumentRecord[]; linked?: DocumentRecord; request?: RequestRecord; busy: boolean
+function WorkspaceItem({ item, objective, documents, allDocuments, extra, linked, request, update, busy, onDocument, onRequest, onSaved }: {
+  item: ChecklistItem; objective: Objective; documents: DocumentRecord[]; allDocuments: DocumentRecord[]; extra: ExtraEvidence[]; linked?: DocumentRecord; request?: RequestRecord; busy: boolean
   update: ReturnType<typeof useObjectives>['update']; onDocument: (doc: DocumentRecord, version?: string) => void
   onRequest: (request: RequestRecord) => void; onSaved: () => void
 }) {
-  const [action, setAction] = useState<'link' | 'request'>()
+  const [action, setAction] = useState<'link' | 'request' | 'add_evidence'>()
   const [versionId, setVersionId] = useState('')
   const complete = !!objective.completed_at
-  const requestedIds = new Set(request?.files.map((file) => file.id))
-  const matching = documents.filter((doc) => requestedIds.has(doc.document_id) || (doc.document_type_id ? doc.document_type_id === item.type_id : doc.category?.toLowerCase() === item.name.toLowerCase()))
-  const other = documents.filter((doc) => !matching.includes(doc))
+  const matching = documents.filter((doc) => !extra.some((file) => file.version_id === doc.version_id) && (action !== 'add_evidence' || item.version_id !== doc.version_id))
   const state = complete ? (item.purpose === 'output' ? 'Output recorded' : 'Used') :
     item.version_id ? item.approved ? 'Approved' : 'Awaiting approval' : item.received ? 'Received' : item.request_id ? 'Requested' : 'Missing'
 
@@ -236,6 +250,15 @@ function WorkspaceItem({ item, objective, documents, linked, request, update, bu
       <Status label={state} />
     </div>
     {item.filename && <p>{item.filename} · Version {item.version_number}{item.expires_on && ' · Expires ' + formatDate(item.expires_on)}</p>}
+    {extra.map((file) => {
+      const document = allDocuments.find((value) => value.document_id === file.document_id)
+      return <div key={file.version_id} className="flex flex-wrap items-center gap-2">
+        {document ? <button className={secondary} onClick={() => onDocument(document, file.version_id)}>{file.filename}</button> : <span>{file.filename}</span>}
+        <Status label={file.approved ? 'Approved' : 'Awaiting approval'} />
+        {!complete && objective.can_review && <button className={secondary} disabled={busy}
+          onClick={() => void update('remove_evidence', { id: objective.id, item_id: item.id, version_id: file.version_id })}>Remove additional file</button>}
+      </div>
+    })}
     <div className="flex flex-wrap gap-2">
       {request && <button className={secondary} onClick={() => onRequest(request)}>View request {item.received > 0 && '· ' + item.received + ' received'}</button>}
       {linked && <button className={secondary} onClick={() => onDocument(linked, complete || linked.version_id !== item.version_id ? item.version_id ?? undefined : undefined)}>{complete || linked.version_id !== item.version_id ? 'Open recorded version' : 'Open document'}</button>}
@@ -244,6 +267,8 @@ function WorkspaceItem({ item, objective, documents, linked, request, update, bu
           setVersionId(documents.some((doc) => doc.version_id === item.version_id) ? item.version_id! : '')
           setAction(action === 'link' ? undefined : 'link')
         }}>{item.version_id ? 'Change linked version' : 'Link existing file'}</button>}
+        {objective.can_review && item.version_id && documents.some((doc) => doc.version_id !== item.version_id && !extra.some((file) => file.version_id === doc.version_id)) &&
+          <button className={secondary} disabled={busy} onClick={() => { setVersionId(''); setAction(action === 'add_evidence' ? undefined : 'add_evidence') }}>Link additional file</button>}
         {objective.can_request && !item.request_id && <button className={secondary} disabled={busy}
           onClick={() => setAction(action === 'request' ? undefined : 'request')}>Request file</button>}
         {objective.can_review && item.version_id && <button className={secondary} disabled={busy}
@@ -253,17 +278,14 @@ function WorkspaceItem({ item, objective, documents, linked, request, update, bu
       </>}
     </div>
     {!complete && action && <form className="space-y-3" onSubmit={submit}>
-      {action === 'link' ? <>
+      {action !== 'request' ? <>
         <label className="block font-medium">File version
           <select name="version_id" className={field} required value={versionId} onChange={(event) => setVersionId(event.target.value)}>
             <option value="">Choose a file</option>
-            {matching.length > 0 && <optgroup label="Request uploads and type matches">{matching.map((doc) =>
-              <option key={doc.version_id} value={doc.version_id}>{doc.filename} · v{doc.version_number}</option>)}</optgroup>}
-            {other.length > 0 && <optgroup label="Other files">{other.map((doc) =>
-              <option key={doc.version_id} value={doc.version_id}>{doc.filename} · v{doc.version_number}</option>)}</optgroup>}
+            {matching.map((doc) => <option key={doc.version_id} value={doc.version_id}>{doc.filename} · v{doc.version_number}</option>)}
           </select>
         </label>
-        {item.metadata === 'expiry' && <Field label="Expiry date" name="expires_on" type="date" min={objective.period_end ?? objective.due_on ?? undefined} key={versionId} defaultValue={documents.find((doc) => doc.version_id === versionId)?.expires_on ?? item.expires_on ?? ''} required />}
+        {action === 'link' && item.metadata === 'expiry' && <Field label="Expiry date" name="expires_on" type="date" min={objective.period_end ?? objective.due_on ?? undefined} key={versionId} defaultValue={documents.find((doc) => doc.version_id === versionId)?.expires_on ?? item.expires_on ?? ''} required />}
       </> : <fieldset className="space-y-3" disabled={busy}>
         <Field name="title" label="Request title" defaultValue={item.name} maxLength={140} required />
         <div className="grid gap-3 sm:grid-cols-3">
@@ -276,7 +298,7 @@ function WorkspaceItem({ item, objective, documents, linked, request, update, bu
             defaultValue={'Please upload ' + item.name + ' for ' + objective.title + (reportingPeriod(objective) ? ' (' + reportingPeriod(objective) + ').' : '.')} />
         </label>
       </fieldset>}
-      <button className={primary} disabled={busy}>{action === 'link' ? 'Save link' : 'Send request'}</button>
+      <button className={primary} disabled={busy}>{action === 'request' ? 'Send request' : 'Save link'}</button>
     </form>}
   </div>
 }

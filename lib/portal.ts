@@ -76,7 +76,7 @@ export type DocumentVersion = {
 }
 
 export type DocumentRecord = DocumentVersion & { key: string; scope: string; client: string }
-export type Comment = { id: string; author_side: 'client' | 'firm'; message: string; created_at: string; mine?: boolean; attachment?: { document_id: string; filename: string } | null }
+export type Comment = { id: string; author_side: 'client' | 'firm'; message: string; created_at: string; mine?: boolean; author_name?: string | null; attachment?: { document_id: string; filename: string; version_id?: string } | null }
 export type RequestRecord = {
   id: string
   scope: string
@@ -107,7 +107,7 @@ export type RequestRecord = {
 export type WorkItem = {
   id: string
   title: string
-  kind: 'obligation' | 'document_request'
+  kind: 'obligation' | 'document_request' | 'objective' | 'audit' | 'audit_procedure' | 'action' | 'tax'
   client_name: string
   due_on: string | null
   state: 'completed' | 'overdue' | 'today' | 'upcoming' | 'unscheduled'

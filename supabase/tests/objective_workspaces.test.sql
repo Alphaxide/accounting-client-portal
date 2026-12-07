@@ -94,6 +94,12 @@ from items cross join scenario cross join lateral compliance_work.register_docum
   '10000000-0000-4000-8000-000000000001'
 ) as registered;
 grant select on evidence to authenticated;
+update compliance_work.documents as document
+set document_type_id = item.type_id
+from evidence
+join compliance_work.objective_workspace_items as item on item.id = evidence.item_id
+where document.id = evidence.document_id;
+
 insert into storage.objects (bucket_id, name, metadata)
 select 'compliance-evidence', object_key, '{"size":12,"mimetype":"text/csv"}' from evidence;
 update compliance_work.document_versions as version

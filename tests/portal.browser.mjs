@@ -61,7 +61,7 @@ after(async () => {
 async function openPortal(t) {
   const page = await browser.newPage()
   t.after(() => page.close())
-  const seen = { registrations: [], transfers: [], confirmations: [], storageSettings: [] }
+  const seen = { registrations: [], transfers: [], confirmations: [], storageSettings: [], delivery: [] }
   const root = 'workspaces/' + workspace.id
   const fixtures = new Map([
     ['session', { email: 'owner@example.test', fullName: 'Test Owner', publishableKey: 'sb_publishable_browser_fixture' }],
@@ -71,6 +71,7 @@ async function openPortal(t) {
     [root + '/documents', { items: [], has_more: false }],
     [root + '/documents/requests', { requests: [request], entities: [] }],
     [root + '/documents/types', []],
+    [root + '/delivery', { entities: [entity], audits: [], tax: [], legacy_paye: [], schedules: [], actions: [], schedule_entities: [] }],
     [root + '/documents/upload-entities', [entity]],
     [root + '/work', {
       today: '2030-04-01', month: '2030-04', items: [], total: 0, days: {},
@@ -87,6 +88,15 @@ async function openPortal(t) {
     if (path.startsWith(root + '/documents/uploads/') && path.endsWith('/complete')) {
       seen.confirmations.push(path.split('/').at(-2))
       return route.fulfill({ json: {} })
+    }
+    if (path === root + '/delivery' && route.request().method() === 'POST') {
+      const change = route.request().postDataJSON()
+      seen.delivery.push(change)
+      fixtures.get(path).tax.push({
+        ...change.input, entity_name: entity.name, owner: 'Test Owner', status: 'preparing', revision: 0, mine: true,
+        can_review: false, amount_due: null, is_nil: false, reconciliation: null, review_note: null,
+      })
+      return route.fulfill({ json: { id: change.input.id } })
     }
     if (path.endsWith('/document-storage')) seen.storageSettings.push(path)
     if (fixtures.has(path)) return route.fulfill({ json: fixtures.get(path) })
@@ -133,4 +143,22 @@ test('a rejected file keeps the form editable and sends no part of the batch', a
   assert.equal(seen.registrations[0].linked_request_id, request.id)
   assert.deepEqual(seen.transfers, [valid.buffer])
   assert.deepEqual(seen.confirmations, [seen.registrations[0].request_id])
+})
+
+
+test('a client opens a shared tax period through the connected web workflow', async (t) => {
+  const { page, seen } = await openPortal(t)
+  await page.goto(origin + '/?view=tax&workspace=' + workspace.id)
+  await page.getByRole('heading', { name: 'Open a tax period' }).waitFor()
+  await page.getByLabel('Tax type').selectOption('VAT')
+  await page.getByLabel('Period start').fill('2030-04-01')
+  await page.getByLabel('Period end').fill('2030-04-30')
+  await page.getByLabel('Filing deadline').fill('2030-05-20')
+  await page.getByRole('button', { name: 'Open period' }).click()
+  await page.getByRole('heading', { name: 'VAT · Test Entity' }).waitFor()
+  assert.equal(seen.delivery.length, 1)
+  assert.equal(seen.delivery[0].operation, 'tax_create')
+  assert.equal(seen.delivery[0].input.entity_id, entity.id)
+  assert.equal(seen.delivery[0].input.period_end, '2030-04-30')
+  await page.getByRole('button', { name: 'Submit return for review' }).waitFor()
 })

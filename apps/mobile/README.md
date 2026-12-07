@@ -1,30 +1,25 @@
 # Ledgerly mobile
 
-The Flutter app contains an Android and iOS preview of the Ledgerly client and
-accounting firm portals. Both use the same colors, typography, panels, and
-status treatments from the web portal, with bottom navigation adapted for phones.
-
-## Run locally
-
-From this directory, use Flutter 3.44.4 or a compatible release. Start an
-Android emulator, connect a device, or start an iOS simulator on macOS.
+The Android and iOS apps use the authenticated Ledgerly portal. The same
+workspace assignments and database controls apply on the web and in the app.
+Use the HTTPS address of your staging or deployed portal.
 
 ```sh
 flutter pub get
-flutter run
+flutter run --dart-define=LEDGERLY_PORTAL_URL=https://portal.example.com
 ```
 
-The app opens in the client workspace. Tap the workspace selector and choose
-**Summit Accounting** to see the business side, then choose a business to see
-its documents, requests, deadlines, and messages. Tap a record to open its
-details.
-
-The preview uses bundled sample records. Sign-in, server-enforced workspace
-access, uploads, and replies are pending integration with the existing backend.
-
-## Verify
+The app keeps portal navigation in the app and opens external HTTPS links in
+the device browser. Android uses the system file picker for uploads and
+exports. On iOS, use iOS 14.5 or later for in-app export sharing. The existing
+sample workspace remains available for offline UI previews.
 
 ```sh
+flutter run --dart-define=LEDGERLY_PREVIEW=true
 flutter analyze
 flutter test
 ```
+
+Verify client and firm sign-in, document uploads, message attachments, archive
+exports, and permission changes on an Android device and iPhone before
+distributing a build.

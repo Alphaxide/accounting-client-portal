@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import Link from 'next/link'
+import { AuditArchive, DeliveryView } from '@/components/engagement-delivery'
 import { ObjectiveWorkspaces } from '@/components/objective-workspaces'
 import {
   Bell, Building2, CalendarDays, ChartNoAxesColumn, CheckSquare, ChevronDown, CircleHelp, ClipboardList, Files,
@@ -25,6 +26,9 @@ const navigation = [
   { id: 'clients', firm: 'Clients', client: '', icon: Building2 },
   { id: 'documents', firm: 'Documents', client: 'My documents', icon: Files },
   { id: 'requests', firm: 'Requests', client: 'Document requests', icon: Files },
+  { id: 'audits', firm: 'Audits', client: '', icon: ClipboardList },
+  { id: 'tax', firm: 'Tax filings', client: 'Tax filings', icon: ChartNoAxesColumn },
+  { id: 'actions', firm: 'Assigned actions', client: 'Assigned actions', icon: CheckSquare },
   { id: 'tasks', firm: 'Tasks & deadlines', client: 'Tasks & deadlines', icon: CheckSquare },
   { id: 'reports', firm: 'Reports', client: '', icon: ChartNoAxesColumn },
   { id: 'messages', firm: 'Messages', client: 'Messages', icon: MessageSquare },
@@ -52,13 +56,14 @@ function readRoute(account: Identity, preferredKind?: 'firm' | 'client') {
   const view = permitted ? section : !workspace && account.platformAdmin ? 'admin' : 'overview'
   const firmView = permitted && workspace?.kind === 'firm' && section !== 'clients' && section !== 'admin'
   return { workspace: workspace?.id ?? '', view, engagement: firmView ? params.get('engagement') ?? '' : '',
-    objective: firmView && view === 'workspaces' ? params.get('objective') ?? '' : '' }
+    objective: firmView && view === 'workspaces' ? params.get('objective') ?? '' : '', record: permitted ? params.get('record') ?? '' : '' }
 }
 
-function writeRoute(section: View, engagement: string, objective: string, workspace: string, replace = false) {
+function writeRoute(section: View, engagement: string, objective: string, workspace: string, replace = false, record = '') {
   const query = new URLSearchParams({ view: section, workspace })
   if (engagement) query.set('engagement', engagement)
   if (objective) query.set('objective', objective)
+  if (record) query.set('record', record)
   if ('?' + query === window.location.search) return
   if (replace) window.history.replaceState(null, '', '/?' + query)
   else window.history.pushState(null, '', '/?' + query)
@@ -75,6 +80,7 @@ export default function Page() {
   const [view, setView] = useState<View>('overview')
   const [search, setSearch] = useState('')
   const [objectiveId, setObjectiveId] = useState('')
+  const [deliveryId, setDeliveryId] = useState('')
   const [mobile, setMobile] = useState(false)
   const [profile, setProfile] = useState(false)
   const [notifications, setNotifications] = useState(false)
@@ -106,6 +112,7 @@ export default function Page() {
       setView(route.view)
       setEngagementId(route.engagement)
       setObjectiveId(route.objective)
+      setDeliveryId(route.record)
       setDialog(null)
       setSearch('')
     }
@@ -126,7 +133,8 @@ export default function Page() {
       setView(route.view)
       setEngagementId(route.engagement)
       setObjectiveId(route.objective)
-      writeRoute(route.view, route.engagement, route.objective, route.workspace, true)
+      setDeliveryId(route.record)
+      writeRoute(route.view, route.engagement, route.objective, route.workspace, true, route.record)
       setSessionError('')
     }).catch((error: Error) => {
       if (controller.signal.aborted) return
@@ -185,7 +193,8 @@ export default function Page() {
     setView(route.view)
     setEngagementId(route.engagement)
     setObjectiveId(route.objective)
-    writeRoute(route.view, route.engagement, route.objective, route.workspace, true)
+    setDeliveryId(route.record)
+    writeRoute(route.view, route.engagement, route.objective, route.workspace, true, route.record)
     setSessionError('')
   }
 
@@ -213,6 +222,7 @@ export default function Page() {
   function switchWorkspace(id: string, rememberRoute = true) {
     setWorkspaceId(id)
     setObjectiveId('')
+    setDeliveryId('')
     if (rememberRoute) writeRoute('overview', '', '', id)
     if (id) localStorage.setItem('ledgerly-workspace', id)
     setWorkspaceError('')
@@ -230,6 +240,7 @@ export default function Page() {
   function navigate(next: View) {
     writeRoute(next, next === 'clients' ? '' : engagementId, next === 'workspaces' ? objectiveId : '', workspaceId)
     setView(next)
+    setDeliveryId('')
     setMobile(false)
     setProfile(false)
     setNotifications(false)
@@ -241,6 +252,7 @@ export default function Page() {
     writeRoute(next, engagement, '', workspaceId)
     setEngagementId(engagement)
     setObjectiveId('')
+    setDeliveryId('')
     setSearch('')
     setView(next)
     setMobile(false)
@@ -270,6 +282,22 @@ export default function Page() {
   }
 
   function showTask(item: WorkItem) {
+    const targetEngagement = item.engagement_id ?? engagementId
+    if (item.kind === 'objective') {
+      setEngagementId(targetEngagement)
+      setView('workspaces')
+      setObjectiveId(item.id)
+      writeRoute('workspaces', targetEngagement, item.id, workspaceId)
+      return
+    }
+    if (item.kind === 'audit' || item.kind === 'audit_procedure' || item.kind === 'tax' || item.kind === 'action') {
+      const section = item.kind === 'tax' ? 'tax' : item.kind === 'action' ? 'actions' : 'audits'
+      setView(section)
+      setEngagementId(targetEngagement)
+      setDeliveryId(item.id)
+      writeRoute(section, targetEngagement, '', workspaceId, false, item.id)
+      return
+    }
     const request = item.kind === 'document_request' && data?.requests.find((request) => request.id === item.id)
     if (request) showRequest(request)
     else setDialog({ type: 'task', item })
@@ -299,7 +327,7 @@ export default function Page() {
   const title = view === 'admin' ? 'Admin settings' : view === 'overview' ? (selectedEngagement?.client_name ?? workspace?.name ?? 'Workspace')
     : `${(isClient ? activeLabel?.client : activeLabel?.firm) || 'Workspace'}${selectedEngagement ? ' · ' + selectedEngagement.client_name : ''}`
   const today = data?.work?.today ?? todayInNairobi()
-  const requiresBusiness = !!isFirm && ['clients', 'documents', 'requests', 'tasks', 'messages', 'workspaces', 'reports'].includes(view) && !selectedEngagement && !(view === 'workspaces' && objectiveId && !engagementId)
+  const requiresBusiness = !!isFirm && ['clients', 'documents', 'requests', 'tasks', 'messages', 'workspaces', 'reports', 'audits', 'tax', 'actions'].includes(view) && !selectedEngagement && !(view === 'workspaces' && objectiveId && !engagementId)
   const firmPortfolio = <FirmPortfolioView engagements={data?.navigation.engagements ?? []}
     documents={data?.documents ?? []} requests={data?.requests ?? []} work={data?.work ?? null} onOpen={(id) => openBusiness(id, 'overview')} />
   const firmDirectory = <FirmBusinessDirectory section={view} engagements={data?.navigation.engagements ?? []}
@@ -309,7 +337,9 @@ export default function Page() {
     : navigation.filter((item) => !isClient || item.client)
   const overdue = requests.filter((request) => !request.completed_at && !!request.due_on && request.due_on < today)
   const activity = (isFirm && !engagementId ? [] : documents.slice(0, 3))
-  const activityKey = JSON.stringify([overdue.map((item) => item.id), activity.map((item) => item.version_id)])
+  const overdueWork = engagementId ? data?.work?.engagement_counts?.[engagementId]?.overdue ?? 0 : data?.work?.counts.overdue ?? 0
+  const actionableOverdue = isFirm && !engagementId ? overdueWork : Math.max(0, overdueWork - overdue.length)
+  const activityKey = JSON.stringify([overdue.map((item) => item.id), activity.map((item) => item.version_id), actionableOverdue])
   const initials = (workspace?.name ?? 'Ledgerly').split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase()
   const close = () => setDialog(null)
   const term = search.trim().toLowerCase()
@@ -392,7 +422,7 @@ export default function Page() {
         <div className="ml-auto flex items-center gap-2">
           <button className="relative rounded-lg p-2 text-[#66665f] hover:bg-[#f4f4f0]" onClick={() => { setNotifications(!notifications); setProfile(false) }}
             aria-label="Notifications" aria-expanded={notifications}>
-            <Bell size={18} />{(overdue.length > 0 || activity.length > 0) && notificationRead !== activityKey &&
+            <Bell size={18} />{(overdue.length > 0 || activity.length > 0 || actionableOverdue > 0) && notificationRead !== activityKey &&
               <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#e35b45]" />}
           </button>
           <button className="hidden rounded-lg p-2 text-[#66665f] hover:bg-[#f4f4f0] sm:block" onClick={() => setDialog({ type: 'help' })} aria-label="Help"><CircleHelp size={18} /></button>
@@ -420,7 +450,10 @@ export default function Page() {
               onClick={() => { setNotifications(false); showDocument(doc) }}><span className="block truncate font-semibold">{doc.filename}</span>
               <span className="text-[11px] text-[#777770]">{documentStatus(doc)} · {formatTime(doc.uploaded_at)}</span>
             </button>)}
-            {!activity.length && !overdue.length && <Empty>All caught up.</Empty>}
+            {actionableOverdue > 0 && <button className="flex w-full items-center gap-2 px-4 py-3 text-left text-xs hover:bg-[#fafaf8]" onClick={() => navigate('tasks')}>
+              <CheckSquare size={16} /> {actionableOverdue} overdue {actionableOverdue === 1 ? 'work item' : 'work items'}
+            </button>}
+            {!activity.length && !overdue.length && !actionableOverdue && <Empty>All caught up.</Empty>}
           </Panel>
         </div>}
       </header>
@@ -448,6 +481,7 @@ export default function Page() {
               setEngagementId(id)
               writeRoute(view, id, '', workspaceId)
               setObjectiveId('')
+              setDeliveryId('')
               setSearch('')
             }}>
             <option value="">All businesses</option>
@@ -455,6 +489,7 @@ export default function Page() {
           </select>
           <span className="text-xs text-[#777770]">{selectedEngagement.service_scope}</span>
         </div>}
+        {isFirm && view === 'reports' && !engagementId && <div className="mb-5"><AuditArchive key={workspaceId} workspace={workspaceId} revision={revision} /></div>}
         {data?.loading && <p role="status" className="mb-3 text-xs text-[#777770]">Loading workspace records…</p>}
         {data && (workspaceError || data.loadErrors.length > 0) && <Panel title="Some information could not be refreshed">
           <div className="p-4"><Feedback>{workspaceError || data.loadErrors.join(', ')}</Feedback><button className={secondary} onClick={() => reload()}>Retry failed sections</button></div>
@@ -474,7 +509,7 @@ export default function Page() {
                 selectedEngagement={isFirm ? engagementId : undefined} documents={documents} requests={requests} revision={revision}
                 selected={objectiveId} onResolveEngagement={(id) => {
                   setEngagementId(id); writeRoute('workspaces', id, objectiveId, workspaceId, true)
-                }} onSelect={selectObjective} onDocument={showDocument} onRequest={showRequest} onSaved={() => reload()} />}
+                }} onSelect={selectObjective} onTax={() => navigate('tax')} onDocument={showDocument} onRequest={showRequest} onSaved={() => reload()} />}
               {view === 'clients' && <ClientsView engagements={data.navigation.engagements} documents={data.documents} requests={data.requests}
                 onOpen={(id) => openBusiness(id, 'overview')} />}
               {view === 'documents' && <div className="space-y-3">
@@ -484,8 +519,12 @@ export default function Page() {
               {view === 'requests' && <RequestsView key={workspaceId + engagementId} requests={requests} today={today} onSelect={showRequest} onCreate={showCreate} />}
               {view === 'tasks' && (data.work ? <TasksView key={workspaceId + engagementId} workspace={workspaceId} engagementId={isFirm ? engagementId : undefined} summary={data.work} revision={revision} onTask={showTask} />
                 : <Panel title="Tasks & deadlines"><Empty>{data.loading ? 'Loading tasks…' : data.loadErrors.includes('Tasks') ? 'Tasks could not be loaded.' : 'Your role has no operational work items.'}</Empty></Panel>)}
+              {(view === 'audits' || view === 'tax' || view === 'actions' || view === 'reports') &&
+                <DeliveryView key={workspaceId + ':' + engagementId + ':' + view} workspace={workspaceId} engagement={engagementId}
+                  section={view} selected={deliveryId} revision={revision} documents={documents} onSaved={() => reload()}
+                  onDocument={showDocument} onLegacyPaye={showTask} />}
               {view === 'reports' && <ReportsView documents={documents} requests={requests} allowExport={isClient || !!engagementId} />}
-              {view === 'messages' && <MessagesView key={workspaceId + engagementId} workspace={workspace} engagementId={engagementId} engagements={data.navigation.engagements} requests={requests} documents={documents} today={today} onRequest={showRequest} onDocument={showDocument} />}
+              {view === 'messages' && <MessagesView key={workspaceId + engagementId} workspace={workspace} engagementId={engagementId} engagements={data.navigation.engagements} requests={requests} documents={documents} today={today} onRequest={showRequest} onDocument={showDocument} onAction={() => { reload('Action assigned.') }} />}
             </>}
       </main>
     </div>

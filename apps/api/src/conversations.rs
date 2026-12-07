@@ -32,6 +32,12 @@ struct Message {
     message_id: Uuid,
     message: String,
     attached_document: Option<Uuid>,
+    attached_version: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+struct Marker {
+    last_message: Uuid,
 }
 
 pub(crate) fn router(supabase: Supabase) -> Router {
@@ -42,6 +48,8 @@ pub(crate) fn router(supabase: Supabase) -> Router {
         .route("/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}", get(read).post(send))
         .route("/api/v1/workspaces/{workspace_id}/engagements/{engagement_id}/conversations", get(list))
         .route("/api/v1/workspaces/{workspace_id}/engagements/{engagement_id}/conversations/{conversation_id}", get(read).post(send))
+        .route("/api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/read", axum::routing::post(mark_read))
+        .route("/api/v1/workspaces/{workspace_id}/engagements/{engagement_id}/conversations/{conversation_id}/read", axum::routing::post(mark_read))
         .with_state(supabase)
 }
 
@@ -110,11 +118,36 @@ async fn send(
     headers: HeaderMap,
     Json(message): Json<Message>,
 ) -> Result<impl IntoResponse, UploadError> {
-    rpc(&supabase, &headers, "send_workspace_message_with_attachment", json!({
+    let mut payload = json!({
         "workspace_id": scope.workspace_id, "engagement_id": scope.engagement_id,
-        "conversation_id": scope.conversation_id, "message_id": message.message_id, "message": message.message,
-            "attached_document": message.attached_document,
-    })).await
+        "conversation_id": scope.conversation_id, "message_id": message.message_id,
+        "message": message.message, "attached_document": message.attached_document,
+    });
+    let function = if let Some(version) = message.attached_version {
+        payload["sent_version"] = json!(version);
+        "send_workspace_message_version"
+    } else {
+        "send_workspace_message_with_attachment"
+    };
+    rpc(&supabase, &headers, function, payload).await
+}
+
+async fn mark_read(
+    State(supabase): State<Supabase>,
+    Path(scope): Path<Scope>,
+    headers: HeaderMap,
+    Json(marker): Json<Marker>,
+) -> Result<impl IntoResponse, UploadError> {
+    rpc(
+        &supabase,
+        &headers,
+        "mark_workspace_conversation_read",
+        json!({
+            "workspace_id": scope.workspace_id, "engagement_id": scope.engagement_id,
+            "conversation_id": scope.conversation_id, "last_message": marker.last_message,
+        }),
+    )
+    .await
 }
 
 async fn read_profile(

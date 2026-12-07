@@ -8,7 +8,7 @@ import {
 } from '@/lib/portal'
 import { Empty, Feedback, Field, Panel, Stat, Status, field, panel, primary, secondary } from './portal-ui'
 
-export type View = 'overview' | 'workspaces' | 'clients' | 'documents' | 'requests' | 'tasks' | 'reports' | 'messages' | 'admin'
+export type View = 'overview' | 'workspaces' | 'clients' | 'documents' | 'requests' | 'tasks' | 'reports' | 'messages' | 'audits' | 'tax' | 'actions' | 'admin'
 
 function documentType(category: string | null) {
   return category?.trim() || 'Unclassified'
@@ -220,7 +220,7 @@ export function FirmBusinessDirectory({ section, engagements, documents, request
     return { engagement, docs, requests: clientRequests, tasks, name: engagement.client_name,
       searchText: [engagement.client_name, engagement.service_scope, ...engagement.entities.map((entity) => entity.name)].join(' ').toLowerCase() }
   }).filter((business) => business.searchText.includes(query.trim().toLowerCase()))
-  const titles: Partial<Record<View, string>> = { clients: 'Businesses', documents: 'Business documents', requests: 'Business requests', tasks: 'Business tasks', reports: 'Business reports', messages: 'Business messages', workspaces: 'Business workspaces' }
+  const titles: Partial<Record<View, string>> = { clients: 'Businesses', documents: 'Business documents', requests: 'Business requests', tasks: 'Business tasks', reports: 'Business reports', messages: 'Business messages', workspaces: 'Business workspaces', audits: 'Business audits', tax: 'Business tax', actions: 'Business actions' }
   const title = titles[section] ?? 'Businesses'
 
   return <div className="space-y-5">
