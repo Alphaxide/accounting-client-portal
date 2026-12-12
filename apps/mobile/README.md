@@ -1,7 +1,23 @@
 # Ledgerly mobile
 
-The Android and iOS apps use the authenticated Ledgerly portal. The same
-workspace assignments and database controls apply on the web and in the app.
+Ledgerly targets Android and iOS. Sign-in, workspace permissions, and data
+operations use the same Next.js routes, Rust backend, and Supabase project as
+the web portal.
+
+## Chrome testing
+
+Start the [connected portal](../../README.md#run-the-connected-portal), then
+run the Flutter app in Chrome from `apps/mobile`. Use the same hostname for
+both apps so Chrome sends the existing portal cookies inside the Flutter view.
+Replace `3000` if Next.js starts on another port.
+
+```sh
+flutter pub get
+flutter run -d chrome --web-hostname=127.0.0.1 --dart-define=LEDGERLY_PORTAL_URL=http://127.0.0.1:3000
+```
+
+## Android and iOS
+
 Use the HTTPS address of your staging or deployed portal.
 
 ```sh

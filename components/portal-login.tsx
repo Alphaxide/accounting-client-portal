@@ -114,8 +114,8 @@ export function LoginScreen({ onLogin, sessionError = '', onRetry, admin = false
             setStep('login'); setInvite(false); setError(''); setNotice(''); window.history.replaceState(null, '', admin ? '/admin/sign-in' : '/')
           }}>Back to sign in</button>}
         </form>
-        {step === 'login' && <Link href={admin ? '/' : '/admin/sign-in'} className="mt-5 inline-block text-xs font-semibold text-[#168708]">
-          {admin ? 'Back to client and firm sign-in' : 'Administrator sign-in'}
+        {step === 'login' && admin && <Link href="/" className="mt-5 inline-block text-xs font-semibold text-[#168708]">
+          Back to client and firm sign-in
         </Link>}
       </div>
     </section>

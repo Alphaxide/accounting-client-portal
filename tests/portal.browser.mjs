@@ -22,6 +22,11 @@ let server
 let origin
 
 before(async () => {
+  if (process.env.PORTAL_TEST_ORIGIN) {
+    origin = new URL(process.env.PORTAL_TEST_ORIGIN).origin
+    browser = await chromium.launch()
+    return
+  }
   const socket = createServer().listen(0, '127.0.0.1')
   await once(socket, 'listening')
   const { port } = socket.address()
@@ -58,26 +63,40 @@ after(async () => {
   }
 })
 
-async function openPortal(t) {
+async function openPortal(t, {
+  role = 'client_owner', uploadEntities = [entity], platformAdmin = false, engagements = [], workItems = [], scopedRecords = {},
+} = {}) {
   const page = await browser.newPage()
+  if (process.env.PORTAL_TEST_ORIGIN) {
+    page.setDefaultNavigationTimeout(120_000)
+    page.setDefaultTimeout(120_000)
+  }
   t.after(() => page.close())
-  const seen = { registrations: [], transfers: [], confirmations: [], storageSettings: [], delivery: [] }
+  const seen = { registrations: [], transfers: [], confirmations: [], storageSettings: [], adminReads: 0, auditReads: 0 }
   const root = 'workspaces/' + workspace.id
+  const accountWorkspace = { ...workspace, kind: role.startsWith('firm_') ? 'firm' : 'client', roles: [role] }
   const fixtures = new Map([
     ['session', { email: 'owner@example.test', fullName: 'Test Owner', publishableKey: 'sb_publishable_browser_fixture' }],
-    ['workspaces', { workspaces: [workspace] }],
-    ['access-admin/status', false],
-    [root, { ...workspace, entities: [entity], engagements: [] }],
+    ['workspaces', { workspaces: platformAdmin ? [] : [accountWorkspace] }],
+    ['access-admin/status', platformAdmin],
+    ['access-admin', { organisations: [], memberships: [], audit: [] }],
+    [root, { ...accountWorkspace, entities: [entity], engagements }],
     [root + '/documents', { items: [], has_more: false }],
     [root + '/documents/requests', { requests: [request], entities: [] }],
     [root + '/documents/types', []],
-    [root + '/delivery', { entities: [entity], audits: [], tax: [], legacy_paye: [], schedules: [], actions: [], schedule_entities: [] }],
-    [root + '/documents/upload-entities', [entity]],
+    [root + '/documents/upload-entities', uploadEntities],
     [root + '/work', {
-      today: '2030-04-01', month: '2030-04', items: [], total: 0, days: {},
-      counts: { active: 0, completed: 0, overdue: 0, today: 0, upcoming: 0, unscheduled: 0 },
+      today: '2030-04-01', month: '2030-04', items: workItems, total: workItems.length, days: {},
+      counts: { active: workItems.length, completed: 0, overdue: 0, today: 0, upcoming: workItems.length, unscheduled: 0 },
     }],
   ])
+  for (const engagement of engagements) {
+    const path = root + '/engagements/' + engagement.id
+    const records = scopedRecords[engagement.id]
+    fixtures.set(path + '/documents', { items: records?.documents ?? [], has_more: false })
+    fixtures.set(path + '/documents/requests', { requests: records?.requests ?? [], entities: [] })
+    fixtures.set(path + '/conversations', records?.conversations ?? [])
+  }
   await page.route('**/api/portal/**', async (route) => {
     const path = new URL(route.request().url()).pathname.slice('/api/portal/'.length)
     if (path === root + '/documents/uploads') {
@@ -89,15 +108,8 @@ async function openPortal(t) {
       seen.confirmations.push(path.split('/').at(-2))
       return route.fulfill({ json: {} })
     }
-    if (path === root + '/delivery' && route.request().method() === 'POST') {
-      const change = route.request().postDataJSON()
-      seen.delivery.push(change)
-      fixtures.get(path).tax.push({
-        ...change.input, entity_name: entity.name, owner: 'Test Owner', status: 'preparing', revision: 0, mine: true,
-        can_review: false, amount_due: null, is_nil: false, reconciliation: null, review_note: null,
-      })
-      return route.fulfill({ json: { id: change.input.id } })
-    }
+    if (path === 'access-admin') seen.adminReads++
+    if (path.endsWith('/delivery') || path.includes('/audit-archive')) seen.auditReads++
     if (path.endsWith('/document-storage')) seen.storageSettings.push(path)
     if (fixtures.has(path)) return route.fulfill({ json: fixtures.get(path) })
     return route.fulfill({ status: 404, json: { error: 'Unexpected fixture request' } })
@@ -118,8 +130,38 @@ test('an old integrations link opens the workspace without exposing storage sett
   assert.deepEqual(seen.storageSettings, [])
 })
 
-test('a rejected file keeps the form editable and sends no part of the batch', async (t) => {
-  const { page, seen } = await openPortal(t)
+test('mobile navigation has four shortcuts and keeps tasks in the side menu', async (t) => {
+  const { page } = await openPortal(t)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(origin)
+
+  const shortcuts = page.getByRole('navigation', { name: 'Mobile shortcuts' })
+  await shortcuts.waitFor()
+  assert.deepEqual(await shortcuts.getByRole('button').allTextContents(), ['Overview', 'Documents', 'Requests', 'Messages'])
+  const requests = shortcuts.getByRole('button', { name: 'Requests' })
+  await requests.click()
+  await page.getByRole('heading', { name: 'Document requests', exact: true }).first().waitFor()
+  assert.equal(await requests.getAttribute('aria-current'), 'page')
+
+  await page.getByRole('button', { name: 'Open navigation' }).click()
+  const sideMenu = page.getByRole('navigation', { name: 'Primary navigation' })
+  await sideMenu.getByRole('button', { name: 'Tasks & deadlines' }).click()
+  await page.getByRole('heading', { name: 'Tasks & deadlines', exact: true }).first().waitFor()
+
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await shortcuts.waitFor({ state: 'hidden' })
+  await sideMenu.waitFor()
+})
+
+test('the documents page explains why an unassigned client accountant cannot upload', async (t) => {
+  const { page } = await openPortal(t, { role: 'client_accountant', uploadEntities: [] })
+  await page.goto(origin + '/?view=documents&workspace=' + workspace.id)
+  await page.getByText(/ask your Ledgerly administrator for an entity-wide assignment/i).waitFor()
+  assert.equal(await page.getByRole('button', { name: /^Upload( documents)?$/ }).count(), 0)
+})
+
+test('an assigned client accountant can upload after correcting a rejected batch', async (t) => {
+  const { page, seen } = await openPortal(t, { role: 'client_accountant' })
   await page.goto(origin + '/?view=requests&workspace=' + workspace.id)
   await page.getByText(request.title, { exact: true }).click()
   await page.getByRole('button', { name: 'Upload response' }).click()
@@ -146,19 +188,114 @@ test('a rejected file keeps the form editable and sends no part of the batch', a
 })
 
 
-test('a client opens a shared tax period through the connected web workflow', async (t) => {
-  const { page, seen } = await openPortal(t)
-  await page.goto(origin + '/?view=tax&workspace=' + workspace.id)
-  await page.getByRole('heading', { name: 'Open a tax period' }).waitFor()
-  await page.getByLabel('Tax type').selectOption('VAT')
-  await page.getByLabel('Period start').fill('2030-04-01')
-  await page.getByLabel('Period end').fill('2030-04-30')
-  await page.getByLabel('Filing deadline').fill('2030-05-20')
-  await page.getByRole('button', { name: 'Open period' }).click()
-  await page.getByRole('heading', { name: 'VAT · Test Entity' }).waitFor()
-  assert.equal(seen.delivery.length, 1)
-  assert.equal(seen.delivery[0].operation, 'tax_create')
-  assert.equal(seen.delivery[0].input.entity_id, entity.id)
-  assert.equal(seen.delivery[0].input.period_end, '2030-04-30')
-  await page.getByRole('button', { name: 'Submit return for review' }).waitFor()
+for (const role of ['client_admin_it', 'firm_admin_it']) {
+  test(role + ' has no tax, assigned actions or platform admin navigation', async (t) => {
+    const { page, seen } = await openPortal(t, { role })
+    for (const view of ['tax', 'actions', 'admin']) {
+      await page.goto(origin + '/?view=' + view + '&workspace=' + workspace.id)
+      await page.locator('h1').filter({ hasText: workspace.name }).waitFor()
+      assert.equal(new URL(page.url()).searchParams.get('view'), 'overview')
+      assert.equal(await page.getByRole('button', { name: /tax filings|assigned actions|admin settings/i }).count(), 0)
+      assert.equal(await page.getByRole('link', { name: 'Admin dashboard' }).count(), 0)
+    }
+
+    for (const path of ['/admin', '/admin/settings']) {
+      await page.goto(origin + path)
+      await page.getByText('This account does not have platform administrator access.').waitFor()
+    }
+    assert.equal(seen.adminReads, 0)
+  })
+}
+
+test('firm audit links and work rows are hidden while document reports stay available', async (t) => {
+  const engagement = {
+    id: '50000000-0000-4000-8000-000000000001', client_id: workspace.id, client_name: 'Reports Client',
+    service_scope: 'Accounting services', can_review_documents: true, entities: [entity],
+  }
+  const kinds = [['audit', 'Year-end review'], ['audit_procedure', 'Inspect sample'], ['objective', 'Collect payroll']]
+  const workItems = kinds.map(([kind, title], index) => ({
+    id: engagement.id.slice(0, -1) + (index + 2), kind, title, client_name: engagement.client_name,
+    due_on: '2030-04-20', state: 'upcoming', action_label: 'Open', engagement_id: engagement.id, paye: false,
+  }))
+  const { page, seen } = await openPortal(t, { role: 'firm_partner_owner', engagements: [engagement], workItems })
+
+  await page.goto(origin + '/?view=audits&workspace=' + workspace.id + '&engagement=' + engagement.id + '&record=' + workItems[0].id)
+  await page.locator('h1').filter({ hasText: workspace.name }).waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('view'), 'overview')
+  assert.equal(new URL(page.url()).searchParams.has('record'), false)
+  assert.equal(await page.getByRole('button', { name: 'Audits', exact: true }).count(), 0)
+
+  await page.getByRole('button', { name: /open business workspace/i }).click()
+  await page.getByRole('button', { name: /collect payroll/i }).waitFor()
+  assert.equal(await page.getByRole('button', { name: /year-end review|inspect sample/i }).count(), 0)
+
+  await page.getByRole('button', { name: 'Reports', exact: true }).click()
+  await page.getByRole('heading', { name: 'Document activity' }).waitFor()
+  assert.equal(await page.getByRole('heading', { name: 'Engagement delivery' }).count(), 0)
+
+  await page.goto(origin + '/?view=reports&workspace=' + workspace.id)
+  await page.getByRole('heading', { name: 'Business reports' }).waitFor()
+  assert.equal(await page.getByRole('heading', { name: 'Signed audit archive' }).count(), 0)
+  assert.equal(seen.auditReads, 0)
+})
+
+test('firm sections show scope-specific stats and Clients hides the Workspaces button', async (t) => {
+  const accounting = {
+    id: '50000000-0000-4000-8000-000000000001', client_id: workspace.id, client_name: 'Scope Client',
+    service_scope: 'Accounting services', can_review_documents: true, entities: [entity],
+  }
+  const payroll = { ...accounting, id: '50000000-0000-4000-8000-000000000002', service_scope: 'Payroll support', can_review_documents: false }
+  const documents = [
+    { document_id: 'file1', is_current: true, scan_status: 'clean', can_review: true, decision: null, uploaded_at: '2030-04-01' },
+    { document_id: 'file2', is_current: true, scan_status: 'clean', can_review: false, decision: 'approved', uploaded_at: '2030-04-01' },
+  ]
+  const requests = [{ ...request, due_on: '2030-03-31', repeat_monthly: true, comments: [{ author_side: 'client', message: 'Ready to send.' }] }]
+  const { page } = await openPortal(t, {
+    role: 'firm_partner_owner', engagements: [accounting, payroll], scopedRecords: { [accounting.id]: { documents, requests } },
+  })
+  await page.goto(origin + '/?view=clients&workspace=' + workspace.id)
+  const nav = page.getByRole('navigation', { name: 'Primary navigation' })
+  const clients = page.getByRole('region', { name: 'Businesses summary' })
+  await clients.getByText('Assigned clients', { exact: true }).waitFor()
+  assert.equal(await nav.getByRole('button', { name: 'Workspaces', exact: true }).count(), 0)
+  assert.equal(await page.getByText(entity.name, { exact: true }).count(), 0)
+  assert.equal(await clients.getByText('1', { exact: true }).count(), 1)
+  assert.equal(await clients.getByText('2', { exact: true }).count(), 2)
+
+  await nav.getByRole('button', { name: 'Overview', exact: true }).click()
+  await page.getByRole('heading', { name: accounting.client_name }).first().waitFor()
+  assert.equal(await page.getByText(entity.name, { exact: true }).count(), 0)
+  await nav.getByRole('button', { name: 'Workspaces', exact: true }).click()
+  const scopes = page.getByRole('region', { name: 'Business workspaces summary' })
+  await scopes.getByText('Scopes with document review', { exact: true }).waitFor()
+  assert.equal(await scopes.getByText('1', { exact: true }).count(), 1)
+  assert.equal(await scopes.getByText('Legal entities in scope', { exact: true }).count(), 0)
+
+  const sections = [
+    ['Documents', 'Business documents summary', 'Awaiting review', '1'],
+    ['Requests', 'Business requests summary', 'Overdue requests', '1'],
+    ['Tasks & deadlines', 'Business tasks summary', 'Pending tasks', '0'],
+    ['Reports', 'Business reports summary', 'Approval rate', '100%'],
+    ['Messages', 'Business messages summary', 'Client replies', '1'],
+  ]
+  for (const [button, region, label, value] of sections) {
+    await nav.getByRole('button', { name: new RegExp('^' + button + '(?:\\s*\\d+)?$') }).click()
+    const summary = page.getByRole('region', { name: region })
+    await summary.getByText(label, { exact: true }).waitFor()
+    await summary.getByText(value, { exact: true }).first().waitFor()
+    assert.equal(await summary.getByText('Assigned clients', { exact: true }).count(), 0)
+  }
+})
+
+test('the platform administrator can open the dashboard and settings', async (t) => {
+  const { page, seen } = await openPortal(t, { platformAdmin: true })
+  await page.goto(origin + '/admin')
+  await page.getByRole('heading', { name: 'Admin dashboard' }).waitFor()
+  await page.getByRole('heading', { name: 'Create a partner' }).waitFor()
+  const settings = page.getByRole('link', { name: 'Admin settings' })
+  await settings.click()
+  await page.getByRole('heading', { name: 'Admin settings' }).waitFor()
+  await page.getByRole('heading', { name: 'Access management' }).waitFor()
+  await page.getByRole('heading', { name: 'User management' }).waitFor()
+  assert.ok(seen.adminReads >= 2)
 })

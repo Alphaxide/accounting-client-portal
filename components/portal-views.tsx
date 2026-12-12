@@ -1,14 +1,14 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { AlertTriangle, ArrowUpRight, Building2, CalendarDays, CheckCircle2, Clock3, Download, FileText, Files, History, Plus, Search, SlidersHorizontal, UploadCloud, Users } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, Building2, CalendarDays, CheckCircle2, Clock3, Download, FileText, Files, History, MessageSquare, Plus, Search, SlidersHorizontal, UploadCloud, Users, type LucideIcon } from 'lucide-react'
 import {
   documentStatus, exportRegister, formatDate, formatSize, formatTime, portal, requestStatus, todayInNairobi,
   type DocumentRecord, type Engagement, type RequestRecord, type Work, type WorkItem, type WorkspaceData,
 } from '@/lib/portal'
 import { Empty, Feedback, Field, Panel, Stat, Status, field, panel, primary, secondary } from './portal-ui'
 
-export type View = 'overview' | 'workspaces' | 'clients' | 'documents' | 'requests' | 'tasks' | 'reports' | 'messages' | 'audits' | 'tax' | 'actions' | 'admin'
+export type View = 'overview' | 'workspaces' | 'clients' | 'documents' | 'requests' | 'tasks' | 'reports' | 'messages'
 
 function documentType(category: string | null) {
   return category?.trim() || 'Unclassified'
@@ -142,34 +142,6 @@ export function RequestsView({ requests, today, onSelect, onCreate, onlyMessages
   </div>
 }
 
-export function ClientsView({ engagements, documents, requests, onOpen }: {
-  engagements: Engagement[]; documents: DocumentRecord[]; requests: RequestRecord[]; onOpen: (id: string) => void
-}) {
-  return <div className="space-y-5">
-    <div className="grid gap-4 sm:grid-cols-3">
-      <Stat label="Assigned clients" value={new Set(engagements.map((item) => item.client_name)).size} icon={Users} />
-      <Stat label="Active engagements" value={new Set(engagements.map((item) => item.client_id)).size} icon={Building2} />
-      <Stat label="Open requests" value={requests.filter((request) => !request.completed_at).length} icon={Files} />
-    </div>
-    {!engagements.length && <Panel title="Clients"><Empty>No active client engagements are assigned to you.</Empty></Panel>}
-    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{engagements.map((engagement) => {
-      const clientDocs = documents.filter((doc) => doc.scope.endsWith('/' + engagement.id))
-      const clientRequests = requests.filter((request) => request.scope.endsWith('/' + engagement.id))
-      const completion = percent(clientDocs.filter((doc) => doc.decision === 'approved').length, clientDocs.length)
-      return <button type="button" key={engagement.id} onClick={() => onOpen(engagement.id)}
-        className={panel + ' w-full p-5 text-left transition hover:border-[#b7d9b1] hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-[#8bcf7e]'}>
-        <div className="flex items-start gap-3"><Building2 size={20} className="mt-1 text-[#669e60]" />
-          <div><h2 className="text-sm font-semibold">{engagement.client_name}</h2><p className="mt-1 text-xs text-[#777770]">{engagement.service_scope}</p></div></div>
-        <p className="mt-4 text-xs">{engagement.entities.map((entity) => entity.name).join(' · ')}</p>
-        <p className="mt-3 text-xs text-[#777770]">{clientDocs.length} documents · {clientRequests.filter((request) => !request.completed_at).length} open requests</p>
-        <div className="mt-4 flex justify-between gap-2 text-xs"><span>Document completion</span><strong>{completion}%</strong></div>
-        <progress className="mt-2 h-1.5 w-full accent-[#14a800]" max={100} value={completion} />
-        <p className="mt-4 text-[11px] font-semibold text-[#168708]">Open business workspace <ArrowUpRight size={13} className="ml-1 inline" /></p>
-      </button>
-    })}</div>
-  </div>
-}
-
 export function FirmPortfolioView({ engagements, documents, requests, work, onOpen }: {
   engagements: Engagement[]; documents: DocumentRecord[]; requests: RequestRecord[]; work: Work | null
   onOpen: (engagement: string) => void
@@ -177,7 +149,7 @@ export function FirmPortfolioView({ engagements, documents, requests, work, onOp
   const openRequests = requests.filter((request) => !request.completed_at)
   return <div className="space-y-5">
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-      <Stat label="Businesses" value={engagements.length} icon={Building2} />
+      <Stat label="Businesses" value={new Set(engagements.map(({ client_id }) => client_id)).size} icon={Building2} />
       <Stat label="Open requests" value={openRequests.length} icon={Files} />
       <Stat label="Pending tasks" value={work?.counts.active ?? 0} icon={CalendarDays} />
       <Stat label="Overdue tasks" value={work?.counts.overdue ?? 0} icon={AlertTriangle} />
@@ -193,7 +165,6 @@ export function FirmPortfolioView({ engagements, documents, requests, work, onOp
             <div className="flex items-start gap-3"><Building2 size={19} className="mt-0.5 text-[#669e60]" />
               <div className="min-w-0"><h2 className="truncate text-sm font-semibold">{engagement.client_name}</h2>
                 <p className="mt-1 line-clamp-2 text-xs text-[#777770]">{engagement.service_scope}</p></div></div>
-            <p className="mt-4 text-xs text-[#777770]">{engagement.entities.map((entity) => entity.name).join(' · ') || 'No entities listed'}</p>
             <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
               <span>{clientDocuments.length} documents</span>
               <span>{clientRequests.filter((request) => !request.completed_at).length} open requests</span>
@@ -208,52 +179,122 @@ export function FirmPortfolioView({ engagements, documents, requests, work, onOp
   </div>
 }
 
-export function FirmBusinessDirectory({ section, engagements, documents, requests, work, today, onOpen }: {
-  section: View; engagements: Engagement[]; documents: DocumentRecord[]; requests: RequestRecord[]; work: Work | null
-  today: string; onOpen: (engagement: string, view: View) => void
+type FirmDirectorySection = Exclude<View, 'overview'>
+type Metric = { label: string; value: string | number; icon: LucideIcon }
+type DirectoryRecords = {
+  engagements: Engagement[]
+  documents: DocumentRecord[]
+  requests: RequestRecord[]
+  tasks?: Pick<Work['counts'], 'active' | 'overdue'>
+}
+
+const directoryTitles: Record<FirmDirectorySection, string> = {
+  clients: 'Businesses',
+  workspaces: 'Business workspaces',
+  documents: 'Business documents',
+  requests: 'Business requests',
+  tasks: 'Business tasks',
+  reports: 'Business reports',
+  messages: 'Business messages',
+}
+
+function documentsAwaitingReview(documents: DocumentRecord[]) {
+  return documents.filter((doc) => documentStatus(doc) === 'Uploaded' && (doc.can_review || doc.can_approve)).length
+}
+
+function directoryMetrics(section: FirmDirectorySection, records: DirectoryRecords, today: string): Metric[] {
+  const { engagements, documents, requests, tasks } = records
+  switch (section) {
+    case 'clients':
+      return [
+        { label: 'Assigned clients', value: new Set(engagements.map(({ client_id }) => client_id)).size, icon: Users },
+        { label: 'Active engagements', value: engagements.length, icon: Building2 },
+        { label: 'Service scopes', value: new Set(engagements.map(({ service_scope }) => service_scope.trim().toLowerCase())).size, icon: FileText },
+      ]
+    case 'workspaces':
+      return [
+        { label: 'Engagement scopes', value: engagements.length, icon: Files },
+        { label: 'Scopes with document review', value: engagements.filter(({ can_review_documents }) => can_review_documents).length, icon: CheckCircle2 },
+      ]
+    case 'documents':
+      return [
+        { label: 'Files in scope', value: documents.length, icon: Files },
+        { label: 'Awaiting review', value: documentsAwaitingReview(documents), icon: Clock3 },
+        { label: 'Unavailable files', value: documents.filter((doc) => documentStatus(doc) === 'Unavailable').length, icon: AlertTriangle },
+      ]
+    case 'requests':
+      return [
+        { label: 'Open requests', value: requests.filter((request) => !request.completed_at).length, icon: Files },
+        { label: 'Overdue requests', value: requests.filter((request) => requestStatus(request, today) === 'Overdue').length, icon: AlertTriangle },
+        { label: 'Monthly requests', value: requests.filter((request) => request.repeat_monthly || request.series_request_id).length, icon: CalendarDays },
+      ]
+    case 'tasks':
+      return [
+        { label: 'Pending tasks', value: tasks?.active ?? '—', icon: Clock3 },
+        { label: 'Overdue tasks', value: tasks?.overdue ?? '—', icon: AlertTriangle },
+      ]
+    case 'reports': {
+      const reviewed = documents.filter((doc) => doc.decision)
+      return [
+        { label: 'Documents reviewed', value: reviewed.length, icon: FileText },
+        { label: 'Approval rate', value: reviewed.length ? percent(reviewed.filter((doc) => doc.decision === 'approved').length, reviewed.length) + '%' : '—', icon: CheckCircle2 },
+        { label: 'Completed requests', value: requests.filter((request) => request.completed_at).length, icon: CalendarDays },
+      ]
+    }
+    case 'messages':
+      return [
+        { label: 'Request threads', value: requests.filter((request) => request.comments.length).length, icon: MessageSquare },
+        { label: 'Client replies', value: requests.reduce((total, request) => total + request.comments.filter((comment) => comment.author_side === 'client').length, 0), icon: Users },
+        { label: 'Firm replies', value: requests.reduce((total, request) => total + request.comments.filter((comment) => comment.author_side === 'firm').length, 0), icon: Building2 },
+      ]
+  }
+}
+
+export function FirmBusinessDirectory({ section, data, today, onOpen }: {
+  section: FirmDirectorySection; data: WorkspaceData; today: string
+  onOpen: (engagement: string, view: View) => void
 }) {
   const [query, setQuery] = useState('')
-  const businesses = engagements.map((engagement) => {
-    const docs = documents.filter((doc) => doc.scope.endsWith('/' + engagement.id))
-    const clientRequests = requests.filter((request) => request.scope.endsWith('/' + engagement.id))
-    const tasks = work?.engagement_counts?.[engagement.id]
-    return { engagement, docs, requests: clientRequests, tasks, name: engagement.client_name,
-      searchText: [engagement.client_name, engagement.service_scope, ...engagement.entities.map((entity) => entity.name)].join(' ').toLowerCase() }
-  }).filter((business) => business.searchText.includes(query.trim().toLowerCase()))
-  const titles: Partial<Record<View, string>> = { clients: 'Businesses', documents: 'Business documents', requests: 'Business requests', tasks: 'Business tasks', reports: 'Business reports', messages: 'Business messages', workspaces: 'Business workspaces', audits: 'Business audits', tax: 'Business tax', actions: 'Business actions' }
-  const title = titles[section] ?? 'Businesses'
+  const { documents, requests, work, navigation: { engagements } } = data
+  const search = query.trim().toLowerCase()
+  const businesses = engagements.filter((engagement) =>
+    [engagement.client_name, engagement.service_scope].join(' ').toLowerCase().includes(search))
+  const metrics = directoryMetrics(section, { engagements, documents, requests, tasks: work?.counts }, today)
+  const target = section === 'clients' ? 'overview' : section
+  const waitingForRecords = data.loading && section !== 'clients' && section !== 'workspaces'
 
   return <div className="space-y-5">
-    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-      <Stat label="Businesses" value={new Set(engagements.map((engagement) => engagement.client_id)).size} icon={Building2} />
-      <Stat label="Documents" value={documents.length} icon={Files} />
-      <Stat label="Open requests" value={requests.filter((request) => !request.completed_at).length} icon={CalendarDays} />
-      <Stat label="Pending tasks" value={work?.counts.active ?? 0} icon={Clock3} />
-    </div>
-    <Panel title={title} detail="Choose a client engagement to open its records.">
+    <section aria-label={directoryTitles[section] + ' summary'} className="grid grid-cols-2 gap-3 sm:grid-flow-col sm:auto-cols-fr sm:grid-cols-none">
+      {metrics.map((metric) => <Stat key={metric.label} {...metric} value={waitingForRecords ? '—' : metric.value} />)}
+    </section>
+    <Panel title={directoryTitles[section]} detail="Choose a client engagement to open its records.">
       <div className="border-b border-[#eeeeea] p-4">
         <label className="relative block"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9b9b93]" size={16} />
           <input aria-label="Search businesses" value={query} onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search businesses, services, or entities" className="h-10 w-full rounded-lg border border-[#e3e3de] bg-[#fafaf8] pl-9 pr-3 text-xs outline-none focus:border-[#8bcf7e]" />
+            placeholder="Search businesses or services" className="h-10 w-full rounded-lg border border-[#e3e3de] bg-[#fafaf8] pl-9 pr-3 text-xs outline-none focus:border-[#8bcf7e]" />
         </label>
       </div>
       {!businesses.length ? <Empty>{engagements.length ? 'No businesses match your search.' : 'No businesses are assigned to this firm.'}</Empty> : <div className="divide-y divide-[#eeeeea]">
-        {businesses.map((business) => {
-          const open = business.requests.filter((request) => !request.completed_at)
-          const overdue = business.requests.filter((request) => requestStatus(request, today) === 'Overdue')
-          const reviewed = business.docs.filter((doc) => !!doc.decision).length
-          const conversations = business.requests.filter((request) => request.comments.length > 0).length
-          const target = section === 'clients' ? 'overview' : section
-          return <button type="button" key={business.engagement.id} onClick={() => onOpen(business.engagement.id, target)}
-            className="grid w-full gap-4 px-5 py-4 text-left transition hover:bg-white/75 hover:backdrop-blur-xl focus:bg-[#eff8ed] focus:outline-none md:grid-cols-[minmax(180px,1.4fr)_repeat(4,minmax(90px,0.7fr))_auto] md:items-center">
-            <span className="min-w-0"><strong className="block truncate text-sm">{business.name}</strong>
-              <span className="mt-1 block truncate text-[11px] text-[#777770]">{business.engagement.service_scope}</span>
-              <span className="mt-1 block truncate text-[10px] text-[#8a8a82]">{business.engagement.entities.map((entity) => entity.name).filter((name, index, all) => all.indexOf(name) === index).join(' · ')}</span></span>
-            <span><strong className="block text-sm">{business.docs.length}</strong><span className="text-[10px] text-[#777770]">Documents</span></span>
-            <span><strong className="block text-sm">{open.length}</strong><span className="text-[10px] text-[#777770]">Open requests</span></span>
-            <span><strong className="block text-sm">{work?.engagement_counts ? business.tasks?.active ?? 0 : '—'}</strong><span className="text-[10px] text-[#777770]">Pending tasks</span></span>
-            <span><strong className="block text-sm">{section === 'messages' ? conversations : section === 'reports' ? reviewed : overdue.length}</strong>
-              <span className="text-[10px] text-[#777770]">{section === 'messages' ? 'Request threads' : section === 'reports' ? 'Reviewed docs' : 'Overdue requests'}</span></span>
+        {businesses.map((engagement) => {
+          const scope = '/engagements/' + engagement.id
+          const scopedDocuments = documents.filter((doc) => doc.scope.endsWith(scope))
+          const scopedRequests = requests.filter((request) => request.scope.endsWith(scope))
+          const rowMetrics = section === 'clients'
+            ? [
+              { label: 'Client engagements', value: engagements.filter(({ client_id }) => client_id === engagement.client_id).length },
+            ]
+            : directoryMetrics(section, {
+              engagements: [engagement], documents: scopedDocuments, requests: scopedRequests,
+              tasks: work?.engagement_counts && (work.engagement_counts[engagement.id] ?? { active: 0, overdue: 0 }),
+            }, today).slice(section === 'workspaces' ? 1 : 0)
+          return <button type="button" key={engagement.id} onClick={() => onOpen(engagement.id, target)}
+            className="grid w-full gap-3 px-5 py-4 text-left hover:bg-[#fafaf8] focus:bg-[#eff8ed] md:grid-cols-[minmax(180px,1.2fr)_minmax(230px,1fr)_auto] md:items-center">
+            <span className="min-w-0"><strong className="block truncate text-sm">{engagement.client_name}</strong>
+              <span className="mt-1 block text-[11px] text-[#777770]">{engagement.service_scope}</span></span>
+            <span className="grid auto-cols-fr grid-flow-col gap-3">
+              {rowMetrics.map(({ label, value }) => <span key={label}><strong className="block text-sm">{waitingForRecords ? '—' : value}</strong>
+                <span className="text-[10px] text-[#777770]">{label}</span></span>)}
+            </span>
             <span className="text-[11px] font-semibold text-[#168708]">Open <ArrowUpRight size={13} className="ml-1 inline" /></span>
           </button>
         })}
@@ -355,8 +396,9 @@ export function Dashboard({ data, onNavigate, onSelect, onTask, onUpload }: {
 }
 
 function WorkRows({ items, onTask }: { items: WorkItem[]; onTask: (item: WorkItem) => void }) {
-  if (!items.length) return <Empty>No work matches this view.</Empty>
-  return <div className="divide-y divide-[#f1f1ed]">{items.map((item) => <button key={item.kind + item.id} onClick={() => onTask(item)}
+  const visible = items.filter((item) => item.kind !== 'tax' && item.kind !== 'action' && item.kind !== 'audit' && item.kind !== 'audit_procedure')
+  if (!visible.length) return <Empty>No work matches this view.</Empty>
+  return <div className="divide-y divide-[#f1f1ed]">{visible.map((item) => <button key={item.kind + item.id} onClick={() => onTask(item)}
     className="flex w-full flex-wrap items-center gap-3 px-5 py-4 text-left hover:bg-[#fafaf8]">
     <CalendarDays size={16} className="text-[#669e60]" /><span className="min-w-[140px] flex-1">
       <span className="block text-xs font-semibold">{item.title}</span>

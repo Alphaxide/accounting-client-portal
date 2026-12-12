@@ -1,17 +1,17 @@
 'use client'
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { MessageSquare, Paperclip, Send } from 'lucide-react'
+import { Bell, MessageSquare, Paperclip, Send, Users } from 'lucide-react'
 import { formatTime, portal, type Comment, type DocumentRecord, type Engagement, type RequestRecord, type Workspace } from '@/lib/portal'
-import { Empty, Feedback, Field, Panel, field, primary, secondary } from './portal-ui'
+import { Empty, Feedback, Panel, Stat, field, primary, secondary } from './portal-ui'
 import { RequestsView } from './portal-views'
 
 type Conversation = { id: string; path: string; scope: string; client_name: string; firm_name: string; entity_name: string; entity_id: string; service_scope: string; unread?: number }
 type Page = { items: Comment[]; has_more: boolean }
 
-export function MessagesView({ workspace, engagements, engagementId, requests, documents, today, onRequest, onDocument, onAction }: {
+export function MessagesView({ workspace, engagements, engagementId, requests, documents, today, onRequest, onDocument }: {
   workspace: Workspace; engagementId?: string; engagements: Engagement[]; requests: RequestRecord[]; documents: DocumentRecord[]; today: string
-  onRequest: (request: RequestRecord) => void; onDocument: (document: DocumentRecord, version?: string) => void; onAction: () => void
+  onRequest: (request: RequestRecord) => void; onDocument: (document: DocumentRecord, version?: string) => void
 }) {
   const [mode, setMode] = useState<'messages' | 'requests'>('messages')
   const [conversations, setConversations] = useState<Conversation[] | null>(null)
@@ -36,6 +36,11 @@ export function MessagesView({ workspace, engagements, engagementId, requests, d
   }, [workspace.kind, root, engagements, engagementId])
 
   return <div className="space-y-5">
+    {workspace.kind === 'firm' && conversations && <section aria-label="Messages in this scope" className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <Stat label="Conversations" value={conversations.length} icon={MessageSquare} />
+      <Stat label="Conversations with unread messages" value={conversations.filter((item) => (item.unread ?? 0) > 0).length} icon={Bell} />
+      <Stat label="Requests with replies" value={requests.filter((request) => request.comments.length).length} icon={Users} />
+    </section>}
     <div className="flex flex-wrap gap-2"><button className={mode === 'messages' ? primary : secondary} onClick={() => setMode('messages')}>Conversations</button>
       <button className={mode === 'requests' ? primary : secondary} onClick={() => setMode('requests')}>Request replies</button></div>
     {mode === 'requests' ? <RequestsView onlyMessages requests={requests} today={today} onSelect={onRequest} /> : <>
@@ -48,7 +53,7 @@ export function MessagesView({ workspace, engagements, engagementId, requests, d
           </option>)}
         </select>}>
         {selectedConversation && <Thread key={selectedConversation.path} path={selectedConversation.path} recipient={workspace.kind === 'client' ? selectedConversation.firm_name : selectedConversation.client_name}
-          onDocument={onDocument} onAction={onAction} workspace={workspace.id} scopeId={selectedConversation.id}
+          onDocument={onDocument}
           onRead={() => setConversations((value) => value?.map((item) => item.id === selectedConversation.id && item.unread ? { ...item, unread: 0 } : item) ?? null)}
           documents={documents.filter((doc) =>
             doc.scope === selectedConversation.scope && doc.entity_id === selectedConversation.entity_id)} />}
@@ -59,9 +64,9 @@ export function MessagesView({ workspace, engagements, engagementId, requests, d
   </div>
 }
 
-function Thread({ path, recipient, documents, onDocument, workspace, scopeId, onRead, onAction }: {
+function Thread({ path, recipient, documents, onDocument, onRead }: {
   path: string; recipient: string; documents: DocumentRecord[]; onDocument: (document: DocumentRecord, version?: string) => void
-  workspace: string; scopeId: string; onRead: () => void; onAction: () => void
+  onRead: () => void
 }) {
   const [messages, setMessages] = useState<Comment[] | null>(null)
   const [older, setOlder] = useState(false)
@@ -70,8 +75,6 @@ function Thread({ path, recipient, documents, onDocument, workspace, scopeId, on
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const id = useRef('')
-  const actionRetry = useRef<{ signature: string; id: string } | null>(null)
-  const [draftAction, setDraftAction] = useState('')
   const [refresh, setRefresh] = useState(0)
   const onReadRef = useRef(onRead)
   useEffect(() => { onReadRef.current = onRead }, [onRead])
@@ -133,27 +136,6 @@ function Thread({ path, recipient, documents, onDocument, workspace, scopeId, on
     }
   }
 
-  async function assign(event: FormEvent<HTMLFormElement>, messageId: string) {
-    event.preventDefault()
-    setBusy(true)
-    setError('')
-    try {
-      const input = { ...Object.fromEntries(new FormData(event.currentTarget)), scope_id: scopeId, message_id: messageId }
-      const signature = JSON.stringify(input)
-      if (actionRetry.current?.signature !== signature) actionRetry.current = { signature, id: crypto.randomUUID() }
-      await portal('workspaces/' + workspace + '/delivery', {
-        data: { operation: 'action_create', input: { ...input, id: actionRetry.current.id } },
-      })
-      actionRetry.current = null
-      setDraftAction('')
-      onAction()
-    } catch (problem) {
-      setError((problem as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
   return <div className="space-y-4 p-5">
     <button className={secondary} disabled={busy} onClick={() => setRefresh((value) => value + 1)}>Refresh messages</button>
     {older && <button className={secondary} disabled={busy} onClick={() => void readEarlier()}>Load earlier messages</button>}
@@ -167,16 +149,7 @@ function Thread({ path, recipient, documents, onDocument, workspace, scopeId, on
       {attached && <button className={secondary + ' mt-2 max-w-full'} onClick={() => onDocument(attached, item.attachment?.version_id)}>
         <Paperclip size={14} /><span className="truncate">{item.attachment?.filename ?? attached.filename}</span>
       </button>}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <p className="text-[10px] text-[#777770]">{formatTime(item.created_at)}</p>
-        <button type="button" className="text-xs text-[#168708] underline" onClick={() => setDraftAction(draftAction === item.id ? '' : item.id)}>Assign action</button>
-      </div>
-      {draftAction === item.id && <form className="mt-3 space-y-2" onSubmit={(event) => void assign(event, item.id)}>
-        <Field name="title" label="Action" maxLength={140} required />
-        <Field name="assignee" label="Assignee email" type="email" required />
-        <Field name="due_on" label="Due date" type="date" required />
-        <button className={secondary} disabled={busy}>Assign</button>
-      </form>}
+      <p className="mt-2 text-[10px] text-[#777770]">{formatTime(item.created_at)}</p>
     </article>
     })}
     <form className="space-y-2 border-t border-[#eeeeea] pt-3" onSubmit={send}><p className="text-xs font-medium">To {recipient}</p>

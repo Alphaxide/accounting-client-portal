@@ -1,19 +1,17 @@
 'use client'
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import Link from 'next/link'
-import { AuditArchive, DeliveryView } from '@/components/engagement-delivery'
+import { useRouter } from 'next/navigation'
 import { ObjectiveWorkspaces } from '@/components/objective-workspaces'
 import {
   Bell, Building2, CalendarDays, ChartNoAxesColumn, CheckSquare, ChevronDown, CircleHelp, ClipboardList, Files,
-  LayoutDashboard, Menu, MessageSquare, Plus, Search, Settings2, X,
+  LayoutDashboard, Menu, MessageSquare, Plus, Search, X,
 } from 'lucide-react'
 import { LoginScreen } from '@/components/portal-login'
-import { AdminView } from '@/components/portal-admin'
 import { MessagesView } from '@/components/portal-messages'
 import { CompanyDrawer } from '@/components/portal-company'
 import { DocumentDrawer, RequestDrawer, RequestModal, UploadModal } from '@/components/portal-details'
-import { ClientsView, Dashboard, DocumentsView, FirmBusinessDirectory, FirmBusinessOverview, FirmPortfolioView, ReportsView, RequestsView, TasksView, type View } from '@/components/portal-views'
+import { Dashboard, DocumentsView, FirmBusinessDirectory, FirmBusinessOverview, FirmPortfolioView, ReportsView, RequestsView, TasksView, type View } from '@/components/portal-views'
 import { Empty, Feedback, Field, Panel, Surface, field, panel, primary, secondary } from '@/components/portal-ui'
 import {
   documentStatus, formatDate, formatTime, portal, PortalError, readIdentity, readWorkspace, roleNames, todayInNairobi,
@@ -21,17 +19,14 @@ import {
 } from '@/lib/portal'
 
 const navigation = [
-  { id: 'overview', firm: 'Overview', client: 'My overview', icon: LayoutDashboard },
+  { id: 'overview', firm: 'Overview', client: 'My overview', icon: LayoutDashboard, mobileLabel: 'Overview' },
   { id: 'workspaces', firm: 'Workspaces', client: '', icon: ClipboardList },
   { id: 'clients', firm: 'Clients', client: '', icon: Building2 },
-  { id: 'documents', firm: 'Documents', client: 'My documents', icon: Files },
-  { id: 'requests', firm: 'Requests', client: 'Document requests', icon: Files },
-  { id: 'audits', firm: 'Audits', client: '', icon: ClipboardList },
-  { id: 'tax', firm: 'Tax filings', client: 'Tax filings', icon: ChartNoAxesColumn },
-  { id: 'actions', firm: 'Assigned actions', client: 'Assigned actions', icon: CheckSquare },
+  { id: 'documents', firm: 'Documents', client: 'My documents', icon: Files, mobileLabel: 'Documents' },
+  { id: 'requests', firm: 'Requests', client: 'Document requests', icon: ClipboardList, mobileLabel: 'Requests' },
   { id: 'tasks', firm: 'Tasks & deadlines', client: 'Tasks & deadlines', icon: CheckSquare },
   { id: 'reports', firm: 'Reports', client: '', icon: ChartNoAxesColumn },
-  { id: 'messages', firm: 'Messages', client: 'Messages', icon: MessageSquare },
+  { id: 'messages', firm: 'Messages', client: 'Messages', icon: MessageSquare, mobileLabel: 'Messages' },
 ] as const
 
 type Dialog =
@@ -50,26 +45,24 @@ function readRoute(account: Identity, preferredKind?: 'firm' | 'client') {
   const workspace = linked ?? account.workspaces.find((item) => item.id === saved && (!preferredKind || item.kind === preferredKind))
     ?? account.workspaces.find((item) => item.kind === preferredKind) ?? account.workspaces[0]
   const section = params.get('view') as View
-  const permitted = (!requested || linked) && (section === 'admin'
-    ? account.platformAdmin || workspace?.roles.some((role) => role === 'firm_admin_it' || role === 'client_admin_it')
-    : navigation.some((item) => item.id === section && (workspace?.kind !== 'client' || item.client)))
-  const view = permitted ? section : !workspace && account.platformAdmin ? 'admin' : 'overview'
-  const firmView = permitted && workspace?.kind === 'firm' && section !== 'clients' && section !== 'admin'
+  const permitted = (!requested || linked) && navigation.some((item) => item.id === section && (workspace?.kind !== 'client' || item.client))
+  const view = permitted ? section : 'overview'
+  const firmView = permitted && workspace?.kind === 'firm' && section !== 'clients'
   return { workspace: workspace?.id ?? '', view, engagement: firmView ? params.get('engagement') ?? '' : '',
-    objective: firmView && view === 'workspaces' ? params.get('objective') ?? '' : '', record: permitted ? params.get('record') ?? '' : '' }
+    objective: firmView && view === 'workspaces' ? params.get('objective') ?? '' : '' }
 }
 
-function writeRoute(section: View, engagement: string, objective: string, workspace: string, replace = false, record = '') {
+function writeRoute(section: View, engagement: string, objective: string, workspace: string, replace = false) {
   const query = new URLSearchParams({ view: section, workspace })
   if (engagement) query.set('engagement', engagement)
   if (objective) query.set('objective', objective)
-  if (record) query.set('record', record)
   if ('?' + query === window.location.search) return
   if (replace) window.history.replaceState(null, '', '/?' + query)
   else window.history.pushState(null, '', '/?' + query)
 }
 
 export default function Page() {
+  const router = useRouter()
   const [identity, setIdentity] = useState<Identity | null>(null)
   const [sessionLoading, setSessionLoading] = useState(true)
   const [sessionError, setSessionError] = useState('')
@@ -80,7 +73,6 @@ export default function Page() {
   const [view, setView] = useState<View>('overview')
   const [search, setSearch] = useState('')
   const [objectiveId, setObjectiveId] = useState('')
-  const [deliveryId, setDeliveryId] = useState('')
   const [mobile, setMobile] = useState(false)
   const [profile, setProfile] = useState(false)
   const [notifications, setNotifications] = useState(false)
@@ -112,7 +104,6 @@ export default function Page() {
       setView(route.view)
       setEngagementId(route.engagement)
       setObjectiveId(route.objective)
-      setDeliveryId(route.record)
       setDialog(null)
       setSearch('')
     }
@@ -126,22 +117,27 @@ export default function Page() {
 
   useEffect(() => {
     const controller = new AbortController()
+    let redirecting = false
     readIdentity(controller.signal).then((account) => {
+      if (account.platformAdmin) {
+        redirecting = true
+        router.replace('/admin')
+        return
+      }
       setIdentity(account)
       const route = readRoute(account)
       setWorkspaceId(route.workspace)
       setView(route.view)
       setEngagementId(route.engagement)
       setObjectiveId(route.objective)
-      setDeliveryId(route.record)
-      writeRoute(route.view, route.engagement, route.objective, route.workspace, true, route.record)
+      writeRoute(route.view, route.engagement, route.objective, route.workspace, true)
       setSessionError('')
     }).catch((error: Error) => {
       if (controller.signal.aborted) return
       if (!(error instanceof PortalError && error.status === 401)) setSessionError(error.message)
-    }).finally(() => { if (!controller.signal.aborted) setSessionLoading(false) })
+    }).finally(() => { if (!controller.signal.aborted && !redirecting) setSessionLoading(false) })
     return () => controller.abort()
-  }, [sessionRevision])
+  }, [sessionRevision, router])
 
   useEffect(() => {
     if (!workspace) return
@@ -187,14 +183,18 @@ export default function Page() {
   async function signIn(email: string, password: string, remember: boolean, kind: 'firm' | 'client') {
     await portal('sign-in', { data: { email, password, remember } })
     const account = await readIdentity()
+    if (account.platformAdmin) {
+      setSessionLoading(true)
+      router.replace('/admin')
+      return
+    }
     setIdentity(account)
     const route = readRoute(account, kind)
     switchWorkspace(route.workspace, false)
     setView(route.view)
     setEngagementId(route.engagement)
     setObjectiveId(route.objective)
-    setDeliveryId(route.record)
-    writeRoute(route.view, route.engagement, route.objective, route.workspace, true, route.record)
+    writeRoute(route.view, route.engagement, route.objective, route.workspace, true)
     setSessionError('')
   }
 
@@ -222,7 +222,6 @@ export default function Page() {
   function switchWorkspace(id: string, rememberRoute = true) {
     setWorkspaceId(id)
     setObjectiveId('')
-    setDeliveryId('')
     if (rememberRoute) writeRoute('overview', '', '', id)
     if (id) localStorage.setItem('ledgerly-workspace', id)
     setWorkspaceError('')
@@ -240,7 +239,6 @@ export default function Page() {
   function navigate(next: View) {
     writeRoute(next, next === 'clients' ? '' : engagementId, next === 'workspaces' ? objectiveId : '', workspaceId)
     setView(next)
-    setDeliveryId('')
     setMobile(false)
     setProfile(false)
     setNotifications(false)
@@ -252,7 +250,6 @@ export default function Page() {
     writeRoute(next, engagement, '', workspaceId)
     setEngagementId(engagement)
     setObjectiveId('')
-    setDeliveryId('')
     setSearch('')
     setView(next)
     setMobile(false)
@@ -290,14 +287,6 @@ export default function Page() {
       writeRoute('workspaces', targetEngagement, item.id, workspaceId)
       return
     }
-    if (item.kind === 'audit' || item.kind === 'audit_procedure' || item.kind === 'tax' || item.kind === 'action') {
-      const section = item.kind === 'tax' ? 'tax' : item.kind === 'action' ? 'actions' : 'audits'
-      setView(section)
-      setEngagementId(targetEngagement)
-      setDeliveryId(item.id)
-      writeRoute(section, targetEngagement, '', workspaceId, false, item.id)
-      return
-    }
     const request = item.kind === 'document_request' && data?.requests.find((request) => request.id === item.id)
     if (request) showRequest(request)
     else setDialog({ type: 'task', item })
@@ -308,9 +297,9 @@ export default function Page() {
   if (!identity) return <LoginScreen onLogin={signIn} sessionError={sessionError}
     onRetry={() => { setSessionLoading(true); setSessionRevision((value) => value + 1) }} />
 
-  const canManage = identity.platformAdmin || !!workspace?.roles.some((role) => role === 'client_admin_it' || role === 'firm_admin_it')
-  const dedicatedAdmin = identity.platformAdmin || identity.workspaces.some((item) => item.kind === 'firm' && item.roles.includes('firm_admin_it'))
   const canUpload = !!data?.uploadEntities.length
+  const needsUploadAssignment = isClient && data && !data.loading && !canUpload &&
+    data.navigation.roles.includes('client_accountant') && !data.loadErrors.includes('Upload permissions')
   const engagements = data?.requestEngagements.filter((item) => !engagementId || item.id === engagementId) ?? []
   const documents = data?.documents.filter((doc) => !engagementId || doc.scope.endsWith('/' + engagementId)) ?? []
   const requests = data?.requests.filter((request) => isClient || !engagementId || request.scope.endsWith('/' + engagementId)) ?? []
@@ -324,17 +313,16 @@ export default function Page() {
   const selectedDoc = dialog?.type === 'document' ? data?.documents.find((doc) => doc.key === dialog.key) : undefined
   const selectedRequest = dialog?.type === 'request' ? requests.find((request) => request.id === dialog.id) : undefined
   const activeLabel = navigation.find((item) => item.id === view)
-  const title = view === 'admin' ? 'Admin settings' : view === 'overview' ? (selectedEngagement?.client_name ?? workspace?.name ?? 'Workspace')
+  const title = view === 'overview' ? (selectedEngagement?.client_name ?? workspace?.name ?? 'Workspace')
     : `${(isClient ? activeLabel?.client : activeLabel?.firm) || 'Workspace'}${selectedEngagement ? ' · ' + selectedEngagement.client_name : ''}`
   const today = data?.work?.today ?? todayInNairobi()
-  const requiresBusiness = !!isFirm && ['clients', 'documents', 'requests', 'tasks', 'messages', 'workspaces', 'reports', 'audits', 'tax', 'actions'].includes(view) && !selectedEngagement && !(view === 'workspaces' && objectiveId && !engagementId)
+  const showFirmDirectory = isFirm && view !== 'overview' && !selectedEngagement && !(view === 'workspaces' && objectiveId && !engagementId)
   const firmPortfolio = <FirmPortfolioView engagements={data?.navigation.engagements ?? []}
     documents={data?.documents ?? []} requests={data?.requests ?? []} work={data?.work ?? null} onOpen={(id) => openBusiness(id, 'overview')} />
-  const firmDirectory = <FirmBusinessDirectory section={view} engagements={data?.navigation.engagements ?? []}
-    documents={data?.documents ?? []} requests={data?.requests ?? []} work={data?.work ?? null} today={todayInNairobi()} onOpen={openBusiness} />
-  const sidebarNavigation = isFirm && selectedEngagement
-    ? navigation.filter((item) => item.id !== 'clients')
-    : navigation.filter((item) => !isClient || item.client)
+  const sidebarNavigation = navigation.filter((item) => {
+    if (isClient) return !!item.client
+    return !(isFirm && ((selectedEngagement && item.id === 'clients') || (view === 'clients' && item.id === 'workspaces')))
+  })
   const overdue = requests.filter((request) => !request.completed_at && !!request.due_on && request.due_on < today)
   const activity = (isFirm && !engagementId ? [] : documents.slice(0, 3))
   const overdueWork = engagementId ? data?.work?.engagement_counts?.[engagementId]?.overdue ?? 0 : data?.work?.counts.overdue ?? 0
@@ -393,13 +381,6 @@ export default function Page() {
             </button>
           })}
         </>}
-        {(canManage || dedicatedAdmin || !workspace) && <p className="px-3 pb-2 pt-7 text-[10px] font-semibold uppercase tracking-wider text-[#777770]">Manage</p>}
-        {dedicatedAdmin && <Link href="/admin" className="mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium text-[#62625d] hover:bg-[#f5f5f1]">
-          <Settings2 size={17} /> Admin dashboard
-        </Link>}
-        {canManage && (isClient || !dedicatedAdmin) && <button onClick={() => navigate('admin')} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium ${view === 'admin' ? 'bg-[#eaf6e7] text-[#168708]' : 'text-[#62625d] hover:bg-[#f5f5f1]'}`}>
-          <Settings2 size={17} /> Admin settings
-        </button>}
         <button onClick={() => { setDialog({ type: 'help' }); setMobile(false) }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium text-[#62625d] hover:bg-[#f5f5f1]">
           <CircleHelp size={17} /> Help center
         </button>
@@ -407,11 +388,11 @@ export default function Page() {
       <div className="border-t border-[#eeeeea] p-4"><div className="flex items-center gap-3 text-xs">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#282828] font-semibold text-white">{identity.email.slice(0, 2).toUpperCase()}</div>
         <div className="min-w-0"><p className="truncate font-semibold" title={identity.email}>{identity.email}</p>
-          <p className="truncate text-[11px] text-[#777770]">{workspace?.roles.map((role) => roleNames[role]).join(', ') || (identity.platformAdmin ? 'Platform administrator' : 'No workspace role')}</p></div>
+          <p className="truncate text-[11px] text-[#777770]">{workspace?.roles.map((role) => roleNames[role]).join(', ') || 'No workspace role'}</p></div>
       </div></div>
     </aside>
 
-    <div className="lg:pl-[244px]">
+    <div className={'lg:pl-[244px]' + (workspace ? ' pb-[calc(3.5rem+env(safe-area-inset-bottom))] lg:pb-0' : '')}>
       <header className="sticky top-0 z-20 flex h-[72px] items-center gap-4 border-b border-[#e7e7e3] bg-white/95 px-4 backdrop-blur sm:px-7">
         <button className="rounded-md p-2 text-[#60605a] lg:hidden" onClick={() => setMobile(true)} aria-label="Open navigation"><Menu size={19} /></button>
         {workspace && (!isFirm || engagementId) && <form className="relative flex-1 sm:max-w-[360px]" onSubmit={(event) => { event.preventDefault(); if (term && data) setDialog({ type: 'search' }) }}>
@@ -464,14 +445,15 @@ export default function Page() {
             <h1 className="text-[26px] font-semibold tracking-[-0.04em]">{title}</h1></div>
           <div className="flex flex-wrap gap-2">
             {showUpload && <button onClick={showUpload} className={primary}><Plus size={16} /> Upload documents</button>}
-            {isFirm && view !== 'admin' && <button type="button" onClick={showCreate} disabled={!showCreate}
+            {isFirm && <button type="button" onClick={showCreate} disabled={!showCreate}
               aria-describedby={showCreate ? undefined : 'request-availability'} className={primary}><Plus size={16} /> Request documents</button>}
             {isClient && <button className={secondary} onClick={() => navigate('messages')}>Message accountant</button>}
-            {!isClient && dedicatedAdmin && view !== 'admin' && <Link href="/admin" className={secondary}>Manage clients</Link>}
-            {!isClient && canManage && !dedicatedAdmin && view !== 'admin' && <button className={secondary} onClick={() => navigate('admin')}>Invite user</button>}
           </div>
         </div>
-        {isFirm && view !== 'admin' && !showCreate && <p id="request-availability" className="mb-4 text-xs text-[#777770]">{requestAvailability}</p>}
+        {needsUploadAssignment && (view === 'overview' || view === 'documents' || view === 'requests') && <p className="mb-4 text-xs text-[#62625d]">
+          Ask your Ledgerly administrator for an entity-wide assignment to upload documents for this business.
+        </p>}
+        {isFirm && !showCreate && <p id="request-availability" className="mb-4 text-xs text-[#777770]">{requestAvailability}</p>}
         {isFirm && !identity.fullName && view === 'overview' && <div className="mb-4"><button className={secondary} onClick={() => setDialog({ type: 'personal' })}>Add your full name</button></div>}
         {isFirm && selectedEngagement && <div className="mb-5 flex flex-wrap items-center gap-2 rounded-lg border border-[#e5e5df] bg-white px-4 py-3">
           <Building2 size={16} className="text-[#669e60]" /><span className="text-xs font-medium">Viewing business</span>
@@ -481,7 +463,6 @@ export default function Page() {
               setEngagementId(id)
               writeRoute(view, id, '', workspaceId)
               setObjectiveId('')
-              setDeliveryId('')
               setSearch('')
             }}>
             <option value="">All businesses</option>
@@ -489,17 +470,16 @@ export default function Page() {
           </select>
           <span className="text-xs text-[#777770]">{selectedEngagement.service_scope}</span>
         </div>}
-        {isFirm && view === 'reports' && !engagementId && <div className="mb-5"><AuditArchive key={workspaceId} workspace={workspaceId} revision={revision} /></div>}
         {data?.loading && <p role="status" className="mb-3 text-xs text-[#777770]">Loading workspace records…</p>}
         {data && (workspaceError || data.loadErrors.length > 0) && <Panel title="Some information could not be refreshed">
           <div className="p-4"><Feedback>{workspaceError || data.loadErrors.join(', ')}</Feedback><button className={secondary} onClick={() => reload()}>Retry failed sections</button></div>
         </Panel>}
-        {view === 'admin' && canManage ? <AdminView key={workspaceId} workspace={workspace} email={identity.email} platform={identity.platformAdmin} onSaved={() => reload()} />
-          : !workspace ? <Panel title="Workspace access"><Empty>Ask the administrator who invited you to grant access to your firm or client workspace.</Empty></Panel>
+        {!workspace ? <Panel title="Workspace access"><Empty>Ask the administrator who invited you to grant access to your firm or client workspace.</Empty></Panel>
             : !data ? <Panel title="Workspace">
               {workspaceError ? <div className="space-y-3 p-5"><Feedback>{workspaceError}</Feedback><button className={secondary} onClick={() => reload()}>Retry</button></div>
                 : <Empty>Loading your workspace…</Empty>}
-            </Panel> : requiresBusiness ? firmDirectory : <>
+            </Panel> : showFirmDirectory
+              ? <FirmBusinessDirectory key={view} section={view} data={data} today={today} onOpen={openBusiness} /> : <>
               {view === 'overview' && (isFirm ? selectedEngagement
                 ? <FirmBusinessOverview key={engagementId} workspace={workspaceId} engagementId={engagementId} clientName={selectedEngagement.client_name}
                   documents={documents} requests={requests} today={today} revision={revision} onDocument={showDocument} onRequest={showRequest} onTask={showTask} />
@@ -509,9 +489,7 @@ export default function Page() {
                 selectedEngagement={isFirm ? engagementId : undefined} documents={documents} requests={requests} revision={revision}
                 selected={objectiveId} onResolveEngagement={(id) => {
                   setEngagementId(id); writeRoute('workspaces', id, objectiveId, workspaceId, true)
-                }} onSelect={selectObjective} onTax={() => navigate('tax')} onDocument={showDocument} onRequest={showRequest} onSaved={() => reload()} />}
-              {view === 'clients' && <ClientsView engagements={data.navigation.engagements} documents={data.documents} requests={data.requests}
-                onOpen={(id) => openBusiness(id, 'overview')} />}
+                }} onSelect={selectObjective} onDocument={showDocument} onRequest={showRequest} onSaved={() => reload()} />}
               {view === 'documents' && <div className="space-y-3">
                 {engagementId && <button className={secondary} onClick={() => { openBusiness('', view) }}>Back to all businesses</button>}
                 <DocumentsView key={workspaceId + engagementId} documents={documents} isClient={isClient} onSelect={showDocument} onUpload={showUpload} search={search} onSearch={setSearch} />
@@ -519,15 +497,24 @@ export default function Page() {
               {view === 'requests' && <RequestsView key={workspaceId + engagementId} requests={requests} today={today} onSelect={showRequest} onCreate={showCreate} />}
               {view === 'tasks' && (data.work ? <TasksView key={workspaceId + engagementId} workspace={workspaceId} engagementId={isFirm ? engagementId : undefined} summary={data.work} revision={revision} onTask={showTask} />
                 : <Panel title="Tasks & deadlines"><Empty>{data.loading ? 'Loading tasks…' : data.loadErrors.includes('Tasks') ? 'Tasks could not be loaded.' : 'Your role has no operational work items.'}</Empty></Panel>)}
-              {(view === 'audits' || view === 'tax' || view === 'actions' || view === 'reports') &&
-                <DeliveryView key={workspaceId + ':' + engagementId + ':' + view} workspace={workspaceId} engagement={engagementId}
-                  section={view} selected={deliveryId} revision={revision} documents={documents} onSaved={() => reload()}
-                  onDocument={showDocument} onLegacyPaye={showTask} />}
               {view === 'reports' && <ReportsView documents={documents} requests={requests} allowExport={isClient || !!engagementId} />}
-              {view === 'messages' && <MessagesView key={workspaceId + engagementId} workspace={workspace} engagementId={engagementId} engagements={data.navigation.engagements} requests={requests} documents={documents} today={today} onRequest={showRequest} onDocument={showDocument} onAction={() => { reload('Action assigned.') }} />}
+              {view === 'messages' && <MessagesView key={workspaceId + engagementId} workspace={workspace} engagementId={engagementId} engagements={data.navigation.engagements} requests={requests} documents={documents} today={today} onRequest={showRequest} onDocument={showDocument} />}
             </>}
       </main>
     </div>
+
+    {workspace && <nav aria-label="Mobile shortcuts"
+      className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-[#e7e7e3] bg-white pb-[env(safe-area-inset-bottom)] lg:hidden">
+      {sidebarNavigation.map((item) => {
+        if (!('mobileLabel' in item)) return null
+        const { id, icon: Icon, mobileLabel } = item
+        return <button key={id} type="button" aria-current={view === id ? 'page' : undefined} onClick={() => navigate(id)}
+          className={`flex h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-semibold focus-visible:outline focus-visible:-outline-offset-2 ${view === id ? 'bg-[#eaf6e7] text-[#168708]' : 'text-[#62625d]'}`}>
+          <Icon aria-hidden="true" size={18} strokeWidth={1.8} />
+          {mobileLabel}
+        </button>
+      })}
+    </nav>}
 
     {selectedDoc && <DocumentDrawer key={selectedDoc.key} doc={selectedDoc} recordedVersion={dialog?.type === 'document' ? dialog.version : undefined} types={data?.documentTypes ?? []} onClose={close} onSaved={() => reload('Document updated.')}
       canReplace={isClient && !!data?.uploadEntities.some((entity) => entity.id === selectedDoc.entity_id)}
@@ -590,7 +577,7 @@ export default function Page() {
     </Surface>}
     {dialog?.type === 'company' && <CompanyDrawer workspace={workspaceId} engagement={dialog.engagement} onClose={close} />}
     {dialog?.type === 'task' && <TaskDrawer item={dialog.item} workspace={workspaceId} onClose={close} onSaved={() => reload('Task updated.')} />}
-    {toast && <div role="status" className="fixed bottom-5 right-5 z-50 max-w-[360px] rounded-lg bg-[#282828] px-4 py-3 text-xs text-white shadow-xl">{toast}</div>}
+    {toast && <div role="status" className={`fixed right-5 z-50 max-w-[360px] rounded-lg bg-[#282828] px-4 py-3 text-xs text-white shadow-xl ${workspace ? 'bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-5' : 'bottom-5'}`}>{toast}</div>}
   </div>
 }
 

@@ -1,10 +1,10 @@
 'use client'
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ClipboardList } from 'lucide-react'
+import { CheckCircle2, ClipboardList, Clock3 } from 'lucide-react'
 import { formatDate, formatTime, portal, type DocumentRecord, type DocumentType, type Engagement, type RequestRecord } from '@/lib/portal'
 import { RequestFormatField, RequestPriorityField } from './portal-details'
-import { Empty, Feedback, Field, Panel, Status, field, primary, secondary } from './portal-ui'
+import { Empty, Feedback, Field, Panel, Stat, Status, field, primary, secondary } from './portal-ui'
 
 type ChecklistItem = DocumentType & {
   type_id: string; purpose: 'evidence' | 'output'; request_id: string | null; version_id: string | null
@@ -65,11 +65,6 @@ function useObjectives(workspace: string, revision = 0) {
   return { data, evidence, error: error || loadError, busy, update }
 }
 
-export function DocumentTypeCatalog({ workspace }: { workspace: string }) {
-  const { data, error, busy, update } = useObjectives(workspace)
-  return <><Feedback>{error}</Feedback><TypeCatalog types={data?.types} busy={busy} update={update} /></>
-}
-
 function TypeCatalog({ types, busy, update }: {
   types?: DocumentType[]; busy: boolean; update: ReturnType<typeof useObjectives>['update']
 }) {
@@ -91,11 +86,11 @@ function TypeCatalog({ types, busy, update }: {
   </Panel>
 }
 
-export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, requests, revision, selected, onSelect, onResolveEngagement, onTax, onDocument, onRequest, onSaved }: {
+export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, requests, revision, selected, onSelect, onResolveEngagement, onDocument, onRequest, onSaved }: {
   workspace: string; documents: DocumentRecord[]; requests: RequestRecord[]; revision: number
   selectedEngagement?: string
   selected: string; onResolveEngagement: (id: string) => void; onSelect: (id: string) => void; onDocument: (doc: DocumentRecord, version?: string) => void
-  onTax: () => void; onRequest: (request: RequestRecord) => void; onSaved: () => void
+  onRequest: (request: RequestRecord) => void; onSaved: () => void
 }) {
   const { data, evidence, error, busy, update } = useObjectives(workspace, revision)
   const [creating, setCreating] = useState(false)
@@ -135,6 +130,11 @@ export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, 
   </Panel>
 
   return <div className="space-y-5">
+    {data && <section aria-label="Workspaces in this scope" className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <Stat label="Objective workspaces" value={objectives.length} icon={ClipboardList} />
+      <Stat label="Open workspaces" value={objectives.filter((entry) => !entry.completed_at).length} icon={Clock3} />
+      <Stat label="Completed workspaces" value={objectives.filter((entry) => entry.completed_at).length} icon={CheckCircle2} />
+    </section>}
     <div className="flex flex-wrap gap-2">
       <button className={primary} disabled={!engagements.length} onClick={() => { setCatalog(false); setCreating(!creating) }}>
         <ClipboardList size={15} />{creating ? 'Close new workspace' : 'New workspace'}
@@ -174,7 +174,6 @@ export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, 
       {data && selected && !objective && !busy && <Empty>This workspace is unavailable.</Empty>}
     </Panel>
     {objective && <Panel title={objective.title} detail={[objective.client_name, objective.entity_name, reportingPeriod(objective)].filter(Boolean).join(' · ')}>
-      {objective.template === 'paye' && <div className="px-5 pt-4"><button className={secondary} onClick={onTax}>Open shared tax register</button></div>}
       {!complete && (objective.can_review || objective.can_approve) && <div className="space-y-2 px-5 pt-4">
         <button className={secondary} type="button" onClick={() => setReassign(!reassign)}>Reassign owner</button>
         {reassign && <form className="flex flex-wrap items-end gap-2" onSubmit={async (event) => {

@@ -3,8 +3,8 @@ import type { Metadata, Viewport } from 'next'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'Ledgerly — Audit and tax workspace',
-  description: 'Manage engagements, tax filings, client documents, and deadlines.',
+  title: 'Ledgerly — Client and firm portal',
+  description: 'Manage client documents, requests, and deadlines.',
   generator: 'v0.app',
 }
 

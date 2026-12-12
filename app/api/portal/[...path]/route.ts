@@ -35,15 +35,31 @@ function storeSession(response: NextResponse, session: Session, remember: boolea
   return response
 }
 
-function auth(path: string, body: object | undefined, token?: string, method = 'POST') {
+class AuthUnavailable extends Error {}
+
+const authConnectionErrors = new Set(['UND_ERR_CONNECT_TIMEOUT', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH'])
+
+async function auth(path: string, body: object | undefined, token?: string, method = 'POST') {
   const url = process.env.SUPABASE_URL
   const key = process.env.SUPABASE_PUBLISHABLE_KEY
   if (!url || !key?.startsWith('sb_publishable_')) throw new Error('Supabase configuration is unavailable')
-  return fetch(new URL('/auth/v1/' + path, url), {
+  const endpoint = new URL('/auth/v1/' + path, url)
+  const send = (timeout: number) => fetch(endpoint, {
     method, body: body && JSON.stringify(body), redirect: 'error', cache: 'no-store',
     headers: { apikey: key, 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(timeout),
   })
+
+  try {
+    return await send(method === 'GET' ? 5_000 : 12_000)
+  } catch (error) {
+    const cause = (error as { cause?: { code?: string } } | null)?.cause
+    const failedToConnect = authConnectionErrors.has(cause?.code ?? '')
+    if (method !== 'GET' && !(path === 'token?grant_type=password' && failedToConnect)) {
+      throw new AuthUnavailable()
+    }
+    return send(12_000).catch(() => { throw new AuthUnavailable() })
+  }
 }
 
 async function readSession(response: Response): Promise<Session> {
@@ -176,14 +192,9 @@ async function identity(path: string, request: NextRequest) {
     if (!response.ok) return relay(response)
     const session = await readSession(response)
     if (path === 'admin-sign-in') {
-      const [platform, memberships] = await Promise.all([
-        rust('access-admin/status', request, session.access_token, undefined, 'GET'),
-        rust('workspaces', request, session.access_token, undefined, 'GET'),
-      ])
-      if (!platform.ok || !memberships.ok) return failure('Could not verify administrator access.', 502)
-      const workspaces = (await memberships.json()).workspaces
-      if (await platform.json() !== true && !workspaces.some((workspace: { kind: string; roles: string[] }) =>
-        workspace.kind === 'firm' && workspace.roles.includes('firm_admin_it'))) {
+      const platform = await rust('access-admin/status', request, session.access_token, undefined, 'GET')
+      if (!platform.ok) return failure('Could not verify administrator access.', 502)
+      if (await platform.json() !== true) {
         return failure('This account does not have administrator access.', 403)
       }
     }
@@ -234,6 +245,7 @@ async function route(request: NextRequest, context: { params: Promise<{ path: st
     return await authenticated(request, (token) => rust(path, request, token, payload))
   } catch (error) {
     if (error instanceof InvalidInput) return failure('Enter valid request information.', 400)
+    if (error instanceof AuthUnavailable) return failure('The sign-in service is temporarily unavailable. Try again.', 502)
     return failure('The backend is temporarily unavailable.', 502)
   }
 }

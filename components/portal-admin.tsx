@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ShieldCheck } from 'lucide-react'
-import { formatTime, portal, roleNames, type Workspace, type WorkspaceRole } from '@/lib/portal'
+import { formatTime, portal, roleNames, type WorkspaceRole } from '@/lib/portal'
 import { Empty, Feedback, Field, Panel, Status, field, primary, secondary } from './portal-ui'
 
 type Membership = { user_id: string; email: string; role: WorkspaceRole; organisation_id: string; revoked_at: string | null; setup_status?: 'invited' | 'ready' | 'pending' }
@@ -13,7 +13,7 @@ type Administration = {
   sites?: { id: string; name: string; legal_entity_id: string }[]
   engagements?: { id: string; service_scope: string; status: string; client_organisation_id: string; firm_organisation_id: string }[]
   scopes?: { id: string; engagement_id: string; legal_entity_id: string; site_id: string | null; allows_document_review?: boolean }[]
-  accountant_assignments?: { id: string; user_id: string; organisation_id: string; legal_entity_id: string; revoked_at: string | null }[]
+  accountant_assignments?: { id: string; user_id: string; organisation_id: string; legal_entity_id: string; site_id: string | null; revoked_at: string | null }[]
   partner_assignments?: ({ user_id: string; scope_id: string; revoked_at: string | null } & Partial<Record<FilePermission, boolean>>)[]
   audit?: { id: string; occurred_at: string; actor_email: string | null; table_name: string; operation: string }[]
 }
@@ -34,17 +34,17 @@ const filePermissions = {
 } as const
 type FilePermission = keyof typeof filePermissions
 
-function Select({ name, label, values, optional = false, onSelect }: { name: string; label: string; values: Choice[]; optional?: boolean; onSelect?: (value: string) => void }) {
+function Select({ name, label, values, optional = false, emptyLabel, onSelect }: { name: string; label: string; values: Choice[]; optional?: boolean; emptyLabel?: string; onSelect?: (value: string) => void }) {
   return <label className="block text-xs font-medium">{label}<select className={field} name={name} required={!optional} onChange={(event) => onSelect?.(event.target.value)}>
-    <option value="">{optional ? 'None' : 'Choose ' + label.toLowerCase()}</option>
+    <option value="">{emptyLabel ?? (optional ? 'None' : 'Choose ' + label.toLowerCase())}</option>
     {values.map(([id, title]) => <option value={id} key={id}>{title}</option>)}
   </select></label>
 }
 
-export function AdminView({ workspace, platform, email, onSaved }: {
-  workspace?: Workspace; platform: boolean; email: string; onSaved?: () => void
-}) {
-  const [scope, setScope] = useState(platform ? 'platform' : 'workspace')
+const path = 'access-admin'
+
+export function AdminView({ email, section }: { email: string; section: 'dashboard' | 'settings' }) {
+  const settings = section === 'settings'
   const [fileAssignment, setFileAssignment] = useState('')
   const [selectedOrg, setSelectedOrg] = useState('')
   const [selectedEntity, setSelectedEntity] = useState('')
@@ -55,26 +55,21 @@ export function AdminView({ workspace, platform, email, onSaved }: {
     setSelectedOrg(''); setSelectedEntity(''); setSelectedEngagement(''); setSelectedScope(''); setSelectedSite('')
   }
   const [operation, setOperation] = useState<Operation>('invite')
-  const [current, setCurrent] = useState<{ path: string; data: Administration } | null>(null)
+  const [data, setData] = useState<Administration | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const team = !!workspace?.roles.some((role) => role === 'client_admin_it' || role === 'firm_admin_it')
-  const isPlatform = platform && (scope === 'platform' || !team)
-  const path = isPlatform ? 'access-admin' : team && workspace ? 'workspaces/' + workspace.id + '/team' : ''
-  const data = current?.path === path ? current.data : null
 
   useEffect(() => {
-    if (!path) return
     const controller = new AbortController()
     portal<Administration>(path, { signal: controller.signal }).then((data) => {
-      setCurrent({ path, data }); setError('')
+      setData(data); setError('')
     }).catch((error: Error) => { if (!controller.signal.aborted) setError(error.message) })
     return () => controller.abort()
-  }, [path])
+  }, [])
 
   async function mutate(action: string, input: object, form?: HTMLFormElement) {
-    if (busy || !path) return
+    if (busy) return
     setBusy(true); setError(''); setNotice('')
     try {
       const result = await portal<{ send_invite?: boolean }>(path, { data: { operation: action, input } })
@@ -87,8 +82,7 @@ export function AdminView({ workspace, platform, email, onSaved }: {
       } else {
         setNotice('Changes saved.')
       }
-      setCurrent({ path, data: await portal<Administration>(path) })
-      onSaved?.()
+      setData(await portal<Administration>(path))
     } catch (error) {
       setError((error as Error).message)
     } finally {
@@ -112,14 +106,12 @@ export function AdminView({ workspace, platform, email, onSaved }: {
     void mutate(operation, values, form)
   }
 
-  if (!path) return <Panel title="Access management"><Empty>Team administration requires an administrator role.</Empty></Panel>
-
   const organisations = data?.organisations ?? []
   const firms = organisations.filter((item) => item.kind === 'firm')
   const entities = data?.entities ?? []
   const engagements = data?.engagements ?? []
   const active = data?.memberships.filter((item) => !item.revoked_at) ?? []
-  const organisationName = (id: string) => organisations.find((item) => item.id === id)?.name ?? workspace?.name ?? 'Workspace'
+  const organisationName = (id: string) => organisations.find((item) => item.id === id)?.name ?? 'Workspace'
   const entityName = (id: string) => entities.find((entity) => entity.id === id)?.name ?? 'Entity'
   const engagementName = (id: string) => {
     const item = engagements.find((engagement) => engagement.id === id)
@@ -128,7 +120,7 @@ export function AdminView({ workspace, platform, email, onSaved }: {
   const userChoices = (role: WorkspaceRole, org: string | undefined): Choice[] => Array.from(new Map(active.filter((item) => item.role === role && item.organisation_id === org)
     .map((item) => [item.user_id, item.email])).entries())
   const roleChoices: Choice[] = (Object.entries(roleNames) as [WorkspaceRole, string][]).filter(([role]) =>
-    role.startsWith((isPlatform ? organisations.find((entry) => entry.id === selectedOrg)?.kind : workspace?.kind) + '_'))
+    role.startsWith(organisations.find((entry) => entry.id === selectedOrg)?.kind + '_'))
   const orgChoices: Choice[] = organisations.filter((org) => !['create_entity', 'create_site', 'assign_accountant'].includes(operation) || org.kind === 'client').map((item) => [item.id, item.name])
   const engagement = engagements.find((entry) => entry.id === selectedEngagement)
   const assignmentScope = data?.scopes?.find((entry) => entry.id === selectedScope)
@@ -148,13 +140,9 @@ export function AdminView({ workspace, platform, email, onSaved }: {
   const selectedAssignment = fileAssignments.find((entry) => entry.key === fileAssignment) ?? fileAssignments[0]
 
   return <div className="space-y-5">
-    {platform && team && <div className="flex gap-2">
-      <button className={isPlatform ? primary : secondary} onClick={() => { setScope('platform'); setOperation('invite') }}>Platform administration</button>
-      <button className={isPlatform ? secondary : primary} onClick={() => { setScope('workspace'); setOperation('invite') }}>Workspace team</button>
-    </div>}
     <Feedback>{error}</Feedback>
     {notice && <p role="status" className="text-xs text-[#168708]">{notice}</p>}
-    {isPlatform && data && <Panel title="Create a partner" detail="Grant partner access to an accounting firm. New users receive an email invitation.">
+    {!settings && data && <Panel title="Create a partner" detail="Grant partner access to an accounting firm. New users receive an email invitation.">
       {firms.length === 0 ? <Empty>Create an accounting firm workspace in Access management first.</Empty> :
         <form className="space-y-4 p-5" onSubmit={(event) => {
           event.preventDefault()
@@ -168,12 +156,11 @@ export function AdminView({ workspace, platform, email, onSaved }: {
           <button className={primary} disabled={busy}>Create partner</button>
         </form>}
     </Panel>}
-    {isPlatform && data && <ClientOnboarding firms={firms}
+    {!settings && data && <ClientOnboarding firms={firms}
       memberships={active} onSaved={() => {
-        void portal<Administration>(path).then((data) => setCurrent({ path, data })).catch((problem: Error) => setError(problem.message))
-        onSaved?.()
+        void portal<Administration>(path).then(setData).catch((problem: Error) => setError(problem.message))
       }} />}
-    {isPlatform && data && <Panel title="Clients">
+    {!settings && data && <Panel title="Clients">
       {organisations.filter((item) => item.kind === 'client').map((client) => {
         const owners = active.filter((member) => member.organisation_id === client.id && member.role === 'client_owner')
         const clientEntities = entities.filter((entity) => entity.organisation_id === client.id)
@@ -189,21 +176,23 @@ export function AdminView({ workspace, platform, email, onSaved }: {
       })}
       {!organisations.some((item) => item.kind === 'client') && <Empty>No clients yet.</Empty>}
     </Panel>}
-    <Panel title={isPlatform ? 'Access management' : 'Workspace team'} detail={isPlatform ? 'Manage workspaces, memberships, scopes, and assignments.' : workspace?.name}>
-      {!data ? !error && <Empty>Loading access records…</Empty> : <form onSubmit={save} className="space-y-4 p-5" key={path}>
+    {!data && !error && <Empty>Loading access records…</Empty>}
+    {settings && data && <Panel title="Access management" detail="Manage workspaces, memberships, scopes, and assignments.">
+      <form onSubmit={save} className="space-y-4 p-5">
         <label className="block text-xs font-medium">Action<select className={field} value={operation} onChange={(event) => { clearChoices(); setOperation(event.target.value as Operation); setNotice('') }}>
-          {(isPlatform ? operations : operations.slice(0, 2)).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          {operations.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
         <fieldset className="grid gap-3 sm:grid-cols-2" key={operation} disabled={busy}>
           {['invite', 'grant_membership'].includes(operation) && <Field name="email" label="Work email" type="email" maxLength={254} required />}
-          {(isPlatform && operation === 'grant_membership' || ['create_entity', 'create_site', 'assign_accountant'].includes(operation)) &&
+          {(operation === 'grant_membership' || ['create_entity', 'create_site', 'assign_accountant'].includes(operation)) &&
             <Select name="organisation_id" label="Workspace" values={orgChoices} onSelect={(id) => { setSelectedOrg(id); setSelectedEntity('') }} />}
           {operation === 'grant_membership' && <Select key={selectedOrg} name="role" label="Role" values={roleChoices} />}
           {['create_workspace', 'create_entity', 'create_site'].includes(operation) && <Field name="name" label="Name" maxLength={160} required />}
           {operation === 'create_workspace' && <Select name="kind" label="Workspace type" values={ [['client', 'Business client'], ['firm', 'Accounting team']] } />}
           {['change_engagement', 'save_engagement_scope'].includes(operation) && <Select name="engagement_id" label="Engagement" values={engagementChoices} onSelect={(id) => { setSelectedEngagement(id); setSelectedEntity(''); setSelectedSite('') }} />}
           {['create_site', 'assign_accountant', 'save_engagement_scope'].includes(operation) && <Select key={selectedOrg + selectedEngagement} onSelect={(id) => { setSelectedEntity(id); setSelectedSite('') }} name="entity_id" label="Legal entity" values={entityChoices} />}
-          {['assign_accountant', 'save_engagement_scope'].includes(operation) && <Select key={selectedEntity} name="site_id" label="Site" values={siteChoices} onSelect={setSelectedSite} optional />}
+          {['assign_accountant', 'save_engagement_scope'].includes(operation) && <Select key={selectedEntity} name="site_id" label="Site" values={siteChoices} onSelect={setSelectedSite} optional
+            emptyLabel={operation === 'assign_accountant' ? 'All sites (entity-wide)' : undefined} />}
           {operation === 'assign_accountant' && <Select name="user_id" label="Accountant" values={userChoices('client_accountant', selectedOrg)} />}
           {operation === 'create_engagement' && <>
             <Select name="client_id" label="Client" values={organisations.filter((item) => item.kind === 'client').map((item) => [item.id, item.name])} />
@@ -223,10 +212,16 @@ export function AdminView({ workspace, platform, email, onSaved }: {
             <Select key={selectedScope} name="user_id" label="Partner" values={userChoices('firm_partner_owner', assignmentFirm)} />
           </>}
         </fieldset>
+        {operation === 'grant_membership' && roleChoices.some(([role]) => role === 'client_accountant') && <p className="text-xs text-[#62625d]">
+          A Client Accountant also needs an entity-wide assignment to upload documents. Use Assign accountant after saving the role.
+        </p>}
+        {operation === 'assign_accountant' && <p className="text-xs text-[#62625d]">
+          Choose All sites (entity-wide) to allow document uploads for the selected legal entity.
+        </p>}
         <button className={primary} disabled={busy}><ShieldCheck size={15} /> {operation === 'invite' ? 'Send invitation' : 'Save changes'}</button>
-      </form>}
-    </Panel>
-    {isPlatform && selectedAssignment && <Panel title="File permissions" detail="Set what each assigned partner can do for this client entity.">
+      </form>
+    </Panel>}
+    {settings && selectedAssignment && <Panel title="File permissions" detail="Set what each assigned partner can do for this client entity.">
       <form className="space-y-3 p-5" onSubmit={(event) => {
         event.preventDefault()
         const values = new FormData(event.currentTarget)
@@ -248,13 +243,13 @@ export function AdminView({ workspace, platform, email, onSaved }: {
         <button className={primary} disabled={busy}>Save file permissions</button>
       </form>
     </Panel>}
-    {data && <Panel title="User management">
+    {settings && data && <Panel title="User management">
       {!data.memberships.length && <Empty>No workspace members.</Empty>}
       <div className="divide-y divide-[#f1f1ed]">{data.memberships.map((member) => <div key={member.organisation_id + member.user_id + member.role}
         className="flex flex-wrap items-center gap-3 px-5 py-4 text-xs">
         <div className="min-w-[150px] flex-1"><p className="break-all font-semibold">{member.email}</p>
           <p className="mt-1 text-[#777770]">{organisationName(member.organisation_id)} · {roleNames[member.role]}</p></div>
-        {(isPlatform || workspace?.kind === 'firm') && !member.revoked_at && <div className="space-y-1">
+        {!member.revoked_at && <div className="space-y-1">
           {member.setup_status && <Status label={member.setup_status === 'ready' ? 'Password set' : member.setup_status === 'invited' ? 'Invitation pending' : 'Setup pending'} />}
           {member.setup_status && member.setup_status !== 'ready' && <button className={secondary} disabled={busy} onClick={async () => {
             setBusy(true); setError(''); setNotice('')
@@ -269,11 +264,12 @@ export function AdminView({ workspace, platform, email, onSaved }: {
           onClick={() => { if (window.confirm('Revoke this workspace role?')) void mutate('revoke_membership', member) }}>Revoke access</button>}
       </div>)}</div>
     </Panel>}
-    {data?.engagements && <Panel title="Engagements and assignments">
+    {settings && data?.engagements && <Panel title="Engagements and assignments">
       <div className="space-y-3 p-5 text-xs">
         {engagements.map((item) => <p key={item.id}>{engagementName(item.id)} · {organisationName(item.firm_organisation_id)} · <Status label={item.status} /></p>)}
         {data.accountant_assignments?.filter((item) => !item.revoked_at).map((item) => <div className="flex items-center justify-between gap-3" key={item.id}>
-          <span>{active.find((member) => member.user_id === item.user_id)?.email ?? 'Accountant'} · {entityName(item.legal_entity_id)}</span>
+          <span>{active.find((member) => member.user_id === item.user_id)?.email ?? 'Accountant'} · {entityName(item.legal_entity_id)} · {item.site_id
+            ? data.sites?.find((site) => site.id === item.site_id)?.name ?? 'Site only' : 'All sites · Can upload'}</span>
           <button className={secondary} disabled={busy} onClick={() => { if (window.confirm('Remove this accountant assignment?')) void mutate('revoke_accountant', { assignment_id: item.id }) }}>Remove assignment</button>
         </div>)}
         {data.partner_assignments?.filter((item) => !item.revoked_at).map((item) => <div className="flex items-center justify-between gap-3" key={item.scope_id + item.user_id}>
@@ -282,7 +278,7 @@ export function AdminView({ workspace, platform, email, onSaved }: {
         </div>)}
       </div>
     </Panel>}
-    {data?.audit && <Panel title="Recent administration activity">
+    {!settings && data?.audit && <Panel title="Recent administration activity">
       {!data.audit.length && <Empty>No activity recorded.</Empty>}
       <ul className="divide-y divide-[#f1f1ed]">{data.audit.map((event) => <li key={event.id} className="px-5 py-3 text-xs">
         <strong>{event.actor_email ?? 'System'}</strong> · {event.operation.toLowerCase()} · {event.table_name.replaceAll('_', ' ')}
