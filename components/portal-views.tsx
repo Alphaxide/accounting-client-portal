@@ -23,7 +23,7 @@ function fileFormat(filename: string) {
   return extension === 'JPG' ? 'JPEG' : extension ?? 'Unknown format'
 }
 
-function DocumentRows({ documents, onSelect }: { documents: DocumentRecord[]; onSelect: (doc: DocumentRecord) => void }) {
+export function DocumentRows({ documents, onSelect }: { documents: DocumentRecord[]; onSelect: (doc: DocumentRecord) => void }) {
   if (!documents.length) return <Empty>No documents match these filters.</Empty>
   return <div className="divide-y divide-[#f1f1ed]">{documents.map((doc) => <button key={doc.key} onClick={() => onSelect(doc)}
     className="flex w-full items-center gap-3 px-5 py-4 text-left hover:bg-[#fafaf8]">

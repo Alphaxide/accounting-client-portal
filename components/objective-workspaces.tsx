@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { CheckCircle2, ClipboardList, Clock3 } from 'lucide-react'
 import { formatDate, formatTime, portal, type DocumentRecord, type DocumentType, type Engagement, type RequestRecord } from '@/lib/portal'
 import { RequestFormatField, RequestPriorityField } from './portal-details'
+import { DocumentTypeSettings } from './document-type-settings'
 import { Empty, Feedback, Field, Panel, Stat, Status, field, primary, secondary } from './portal-ui'
 
 type ChecklistItem = DocumentType & {
@@ -65,14 +66,17 @@ function useObjectives(workspace: string, revision = 0) {
   return { data, evidence, error: error || loadError, busy, update }
 }
 
-function TypeCatalog({ types, busy, update }: {
-  types?: DocumentType[]; busy: boolean; update: ReturnType<typeof useObjectives>['update']
+function TypeCatalog({ workspace, revision, busy, update, onSaved }: {
+  workspace: string; revision: number; busy: boolean; update: ReturnType<typeof useObjectives>['update']; onSaved: () => void
 }) {
-  return <Panel title="Document types">
+  return <><Panel title="Create a document type">
     <form className="flex flex-wrap items-end gap-3 p-5" onSubmit={async (event) => {
       event.preventDefault()
       const form = event.currentTarget
-      if (await update('create_type', Object.fromEntries(new FormData(form)))) form.reset()
+      if (await update('create_type', Object.fromEntries(new FormData(form)))) {
+        form.reset()
+        onSaved()
+      }
     }}>
       <Field name="name" label="Type name" required maxLength={80} placeholder="Business License" />
       <label className="block text-xs font-medium">Required metadata
@@ -81,9 +85,8 @@ function TypeCatalog({ types, busy, update }: {
       </label>
       <button className={primary} disabled={busy}>Create document type</button>
     </form>
-    {types && <ul className="divide-y divide-[#f1f1ed]">{types.map((type) =>
-      <li key={type.id} className="flex justify-between gap-3 px-5 py-3 text-xs"><strong>{type.name}</strong>{metadataLabels[type.metadata]}</li>)}</ul>}
   </Panel>
+  <DocumentTypeSettings workspace={workspace} revision={revision} onChanged={onSaved} /></>
 }
 
 export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, requests, revision, selected, onSelect, onResolveEngagement, onDocument, onRequest, onSaved }: {
@@ -142,7 +145,7 @@ export function ObjectiveWorkspaces({ workspace, selectedEngagement, documents, 
       <button className={secondary} onClick={() => { setCreating(false); setCatalog(!catalog) }}>{catalog ? 'Close document types' : 'Document types'}</button>
     </div>
     <Feedback>{error}</Feedback>
-    {catalog && <TypeCatalog types={types} busy={busy} update={update} />}
+    {catalog && <TypeCatalog workspace={workspace} revision={revision} busy={busy} update={update} onSaved={onSaved} />}
     {creating && engagement && <Panel title="New workspace">
       <form onSubmit={create} className="space-y-4 p-5">
         <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">

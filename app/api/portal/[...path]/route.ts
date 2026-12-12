@@ -8,7 +8,7 @@ const cookieOptions = { httpOnly: true, sameSite: 'lax', secure: process.env.NOD
 const noStore = { 'Cache-Control': 'no-store' }
 const authFailures = [400, 401, 403, 422]
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
-const portalPath = new RegExp(`^(?:access-admin(?:/status|/onboard)?|workspaces(?:/${uuid}(?:/work|/team|/delivery|/audit-archive(?:/${uuid}/${uuid}/download)?|/objective-delivery|/objectives|/paye(?:/${uuid})?|/document-storage|(?:/engagements/${uuid})?/company-profile|(?:/engagements/${uuid})?/conversations(?:/${uuid}(?:/read)?)?|(?:/engagements/${uuid})?/documents(?:/types|/upload-entities|/uploads(?:/${uuid}/complete)?|/${uuid}/(?:download|metadata|review|replacements|timeline|comments)|/requests(?:/${uuid}(?:/(?:comments|complete|repeat))?)?)?)?)?)$`, 'i')
+const portalPath = new RegExp(`^(?:document-type-settings|access-admin(?:/status|/onboard)?|workspaces(?:/${uuid}(?:/work|/team|/delivery|/audit-archive(?:/${uuid}/${uuid}/download)?|/objective-delivery|/objectives|/document-operations|/paye(?:/${uuid})?|/document-storage|(?:/engagements/${uuid})?/company-profile|(?:/engagements/${uuid})?/conversations(?:/${uuid}(?:/read)?)?|(?:/engagements/${uuid})?/documents(?:/types|/upload-entities|/uploads(?:/${uuid}/complete)?|/${uuid}/(?:download|metadata|review|replacements|timeline|comments)|/requests(?:/${uuid}(?:/(?:comments|complete|repeat))?)?)?)?)?)$`, 'i')
 
 type Session = { access_token: string; refresh_token: string; expires_in: number }
 

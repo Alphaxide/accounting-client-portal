@@ -50,6 +50,21 @@ authorised workspaces. Platform administrators sign in at `/admin/sign-in`.
 The dashboard covers onboarding and administration activity. Access management,
 file permissions, and workspace memberships are managed at `/admin/settings`.
 
+### Firm document workflows
+
+Use **Clients → Compliance files** to filter accessible uploads by engagement,
+compliance area, or reference document type. **Documents → File groups** saves
+selected file versions under a name within the selected engagement.
+
+Use **Tasks & deadlines → Recurring file requests** to schedule one or several
+types. Each occurrence creates one client request per active type. The firm
+chooses the frequency, first due date, and how far ahead to send it.
+
+Shared types are managed in **Admin settings → Shared document types**. Firm
+types are managed in **Workspaces → Document types** after opening an
+engagement. Deactivating a type removes it from new selections and future
+requests while preserving existing classifications.
+
 ### Document uploads and email
 
 Uploaded documents are available to permitted workspace members as soon as the

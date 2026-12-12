@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { ObjectiveWorkspaces } from '@/components/objective-workspaces'
+import { ClientFileLibrary, FirmFileGroups, FirmRequestSchedules } from '@/components/firm-document-operations'
 import {
   Bell, Building2, CalendarDays, ChartNoAxesColumn, CheckSquare, ChevronDown, CircleHelp, ClipboardList, Files,
   LayoutDashboard, Menu, MessageSquare, Plus, Search, X,
@@ -474,12 +475,20 @@ export default function Page() {
         {data && (workspaceError || data.loadErrors.length > 0) && <Panel title="Some information could not be refreshed">
           <div className="p-4"><Feedback>{workspaceError || data.loadErrors.join(', ')}</Feedback><button className={secondary} onClick={() => reload()}>Retry failed sections</button></div>
         </Panel>}
+        {isFirm && view === 'tasks' && data?.navigation.roles.includes('firm_partner_owner') && <div className="mb-5">
+          <FirmRequestSchedules key={workspaceId + ':' + engagementId} workspace={workspaceId}
+            engagement={engagementId || undefined} engagements={data.requestEngagements} documentTypes={data.documentTypes} onCreated={() => reload()} />
+        </div>}
         {!workspace ? <Panel title="Workspace access"><Empty>Ask the administrator who invited you to grant access to your firm or client workspace.</Empty></Panel>
             : !data ? <Panel title="Workspace">
               {workspaceError ? <div className="space-y-3 p-5"><Feedback>{workspaceError}</Feedback><button className={secondary} onClick={() => reload()}>Retry</button></div>
                 : <Empty>Loading your workspace…</Empty>}
-            </Panel> : showFirmDirectory
-              ? <FirmBusinessDirectory key={view} section={view} data={data} today={today} onOpen={openBusiness} /> : <>
+            </Panel> : showFirmDirectory ? <div className="space-y-5">
+              <FirmBusinessDirectory key={view} section={view} data={data} today={today} onOpen={openBusiness} />
+              {view === 'clients' && data.navigation.roles.includes('firm_partner_owner') &&
+                <ClientFileLibrary key={workspaceId} workspace={workspaceId} engagements={data.navigation.engagements}
+                  documents={data.documents} loading={!!data.loading} onDocument={showDocument} />}
+            </div> : <>
               {view === 'overview' && (isFirm ? selectedEngagement
                 ? <FirmBusinessOverview key={engagementId} workspace={workspaceId} engagementId={engagementId} clientName={selectedEngagement.client_name}
                   documents={documents} requests={requests} today={today} revision={revision} onDocument={showDocument} onRequest={showRequest} onTask={showTask} />
@@ -492,6 +501,8 @@ export default function Page() {
                 }} onSelect={selectObjective} onDocument={showDocument} onRequest={showRequest} onSaved={() => reload()} />}
               {view === 'documents' && <div className="space-y-3">
                 {engagementId && <button className={secondary} onClick={() => { openBusiness('', view) }}>Back to all businesses</button>}
+                {isFirm && selectedEngagement?.can_review_documents && <FirmFileGroups key={workspaceId + ':' + engagementId}
+                  workspace={workspaceId} engagement={engagementId} documents={documents} onDocument={showDocument} />}
                 <DocumentsView key={workspaceId + engagementId} documents={documents} isClient={isClient} onSelect={showDocument} onUpload={showUpload} search={search} onSearch={setSearch} />
               </div>}
               {view === 'requests' && <RequestsView key={workspaceId + engagementId} requests={requests} today={today} onSelect={showRequest} onCreate={showCreate} />}

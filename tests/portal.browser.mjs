@@ -65,6 +65,7 @@ after(async () => {
 
 async function openPortal(t, {
   role = 'client_owner', uploadEntities = [entity], platformAdmin = false, engagements = [], workItems = [], scopedRecords = {},
+  documentTypes = [], referenceTypes = [], documentTypeSettings = [],
 } = {}) {
   const page = await browser.newPage()
   if (process.env.PORTAL_TEST_ORIGIN) {
@@ -72,7 +73,7 @@ async function openPortal(t, {
     page.setDefaultTimeout(120_000)
   }
   t.after(() => page.close())
-  const seen = { registrations: [], transfers: [], confirmations: [], storageSettings: [], adminReads: 0, auditReads: 0 }
+  const seen = { registrations: [], transfers: [], confirmations: [], storageSettings: [], adminReads: 0, auditReads: 0, documentChanges: [] }
   const root = 'workspaces/' + workspace.id
   const accountWorkspace = { ...workspace, kind: role.startsWith('firm_') ? 'firm' : 'client', roles: [role] }
   const fixtures = new Map([
@@ -80,10 +81,12 @@ async function openPortal(t, {
     ['workspaces', { workspaces: platformAdmin ? [] : [accountWorkspace] }],
     ['access-admin/status', platformAdmin],
     ['access-admin', { organisations: [], memberships: [], audit: [] }],
+    ['document-type-settings', documentTypeSettings],
     [root, { ...accountWorkspace, entities: [entity], engagements }],
     [root + '/documents', { items: [], has_more: false }],
     [root + '/documents/requests', { requests: [request], entities: [] }],
-    [root + '/documents/types', []],
+    [root + '/documents/types', documentTypes],
+    [root + '/document-operations', { reference_types: referenceTypes, groups: [], schedules: [] }],
     [root + '/documents/upload-entities', uploadEntities],
     [root + '/work', {
       today: '2030-04-01', month: '2030-04', items: workItems, total: workItems.length, days: {},
@@ -94,7 +97,7 @@ async function openPortal(t, {
     const path = root + '/engagements/' + engagement.id
     const records = scopedRecords[engagement.id]
     fixtures.set(path + '/documents', { items: records?.documents ?? [], has_more: false })
-    fixtures.set(path + '/documents/requests', { requests: records?.requests ?? [], entities: [] })
+    fixtures.set(path + '/documents/requests', { requests: records?.requests ?? [], entities: records?.requestRecipients ?? [] })
     fixtures.set(path + '/conversations', records?.conversations ?? [])
   }
   await page.route('**/api/portal/**', async (route) => {
@@ -109,6 +112,30 @@ async function openPortal(t, {
       return route.fulfill({ json: {} })
     }
     if (path === 'access-admin') seen.adminReads++
+    if (path === 'document-type-settings' && route.request().method() === 'POST') {
+      const { type_id, enabled } = route.request().postDataJSON()
+      const type = documentTypeSettings.find((item) => item.id === type_id)
+      type.is_active = enabled
+      return route.fulfill({ json: { id: type_id, is_active: enabled } })
+    }
+    if (path === root + '/document-operations' && route.request().method() === 'POST') {
+      const change = route.request().postDataJSON()
+      seen.documentChanges.push(change)
+      const data = fixtures.get(path)
+      const { input, operation } = change
+      if (operation === 'save_group') {
+        const files = scopedRecords[input.engagement_id].documents.filter((document) => input.version_ids.includes(document.version_id))
+        data.groups.push({ ...input, files, can_edit: true, revision: 0 })
+      }
+      if (operation === 'create_schedule') {
+        data.schedules.push({ ...input, can_manage: true, paused: false, entity_name: entity.name, next_due_on: input.first_due_on,
+          types: documentTypes.filter((item) => input.type_ids.includes(item.id)).map((item) => item.name) })
+      }
+      if (operation === 'pause_schedule' || operation === 'resume_schedule') {
+        data.schedules.find((item) => item.id === input.id).paused = operation === 'pause_schedule'
+      }
+      return route.fulfill({ json: { id: input.id } })
+    }
     if (path.endsWith('/delivery') || path.includes('/audit-archive')) seen.auditReads++
     if (path.endsWith('/document-storage')) seen.storageSettings.push(path)
     if (fixtures.has(path)) return route.fulfill({ json: fixtures.get(path) })
@@ -287,8 +314,63 @@ test('firm sections show scope-specific stats and Clients hides the Workspaces b
   }
 })
 
+test('firm filters reference files, saves a filing group, and schedules individual document types', async (t) => {
+  const engagement = {
+    id: '50000000-0000-4000-8000-000000000001', client_id: workspace.id, client_name: 'Filing Client',
+    service_scope: 'Quarterly compliance', can_review_documents: true, entities: [entity],
+  }
+  const referenceTypes = [
+    { id: '60000000-0000-4000-8000-000000000001', name: 'VAT Return', section: 'Tax and KRA', metadata: 'period' },
+    { id: '60000000-0000-4000-8000-000000000002', name: 'NSSF Contribution Schedule', section: 'Payroll deductions', metadata: 'period' },
+  ]
+  const documents = referenceTypes.map((type, index) => ({
+    document_id: '70000000-0000-4000-8000-00000000000' + (index + 1),
+    version_id: '71000000-0000-4000-8000-00000000000' + (index + 1), version_number: 1, is_current: true,
+    scan_status: 'clean', decision: null, can_review: true, category: type.name, document_type_id: type.id,
+    entity_id: entity.id, entity_name: entity.name, filename: ['vat-q1.pdf', 'nssf-q1.pdf'][index],
+    period_start: '2030-01-01', period_end: '2030-03-31', uploaded_at: '2030-04-01T00:00:00Z', size_bytes: 140,
+  }))
+  const { page, seen } = await openPortal(t, {
+    role: 'firm_partner_owner', engagements: [engagement], referenceTypes, documentTypes: referenceTypes,
+    scopedRecords: { [engagement.id]: { documents, requestRecipients: [entity] } },
+  })
+  const route = '/?workspace=' + workspace.id
+  await page.goto(origin + route + '&view=clients')
+  await page.getByRole('button', { name: /nssf-q1\.pdf/i }).waitFor()
+  await page.getByLabel('Compliance area').selectOption('Tax and KRA')
+  await page.getByLabel('Reference document type').selectOption(referenceTypes[0].id)
+  await page.getByRole('button', { name: /vat-q1\.pdf/i }).waitFor()
+  assert.equal(await page.getByRole('button', { name: /nssf-q1\.pdf/i }).count(), 0)
+
+  await page.goto(origin + route + '&view=documents&engagement=' + engagement.id)
+  await page.getByRole('button', { name: 'New file group' }).click()
+  await page.getByLabel('Group name').fill('Q1 tax filings to KRA')
+  await page.getByRole('checkbox', { name: 'vat-q1.pdf', exact: true }).check()
+  await page.getByRole('checkbox', { name: 'nssf-q1.pdf', exact: true }).check()
+  await page.getByRole('button', { name: 'Save group' }).click()
+  await page.getByRole('button', { name: 'Edit group' }).waitFor()
+  assert.deepEqual(seen.documentChanges[0].input.version_ids, documents.map((item) => item.version_id))
+
+  await page.goto(origin + route + '&view=tasks')
+  await page.getByRole('button', { name: 'New schedule' }).click()
+  await page.getByLabel('Schedule name').fill('Quarterly records')
+  await page.getByLabel('First due date').fill('2030-04-20')
+  await page.getByLabel('Frequency').selectOption('3')
+  await page.getByLabel('Client instructions').fill('Send the matching record for this period.')
+  for (const type of referenceTypes) await page.getByRole('checkbox', { name: type.name, exact: true }).check()
+  await page.getByRole('button', { name: 'Save schedule' }).click()
+  await page.getByRole('button', { name: 'Pause', exact: true }).click()
+  await page.getByRole('button', { name: 'Resume', exact: true }).waitFor()
+  assert.deepEqual(seen.documentChanges[1].input.type_ids, referenceTypes.map((item) => item.id))
+  assert.equal(seen.documentChanges[1].input.cadence_months, '3')
+  assert.equal(seen.documentChanges[2].operation, 'pause_schedule')
+})
+
 test('the platform administrator can open the dashboard and settings', async (t) => {
-  const { page, seen } = await openPortal(t, { platformAdmin: true })
+  const { page, seen } = await openPortal(t, {
+    platformAdmin: true,
+    documentTypeSettings: [{ id: 'vat-return', name: 'VAT Return', reference_section: 'Tax and KRA', is_active: true }],
+  })
   await page.goto(origin + '/admin')
   await page.getByRole('heading', { name: 'Admin dashboard' }).waitFor()
   await page.getByRole('heading', { name: 'Create a partner' }).waitFor()
@@ -297,5 +379,8 @@ test('the platform administrator can open the dashboard and settings', async (t)
   await page.getByRole('heading', { name: 'Admin settings' }).waitFor()
   await page.getByRole('heading', { name: 'Access management' }).waitFor()
   await page.getByRole('heading', { name: 'User management' }).waitFor()
+  await page.getByRole('button', { name: 'Deactivate VAT Return' }).click()
+  await page.getByRole('button', { name: 'Activate VAT Return', exact: true }).click()
+  await page.getByRole('button', { name: 'Deactivate VAT Return' }).waitFor()
   assert.ok(seen.adminReads >= 2)
 })

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { AdminView } from '@/components/portal-admin'
+import { DocumentTypeSettings } from '@/components/document-type-settings'
 import { Empty, Feedback, secondary } from '@/components/portal-ui'
 import { PortalError, portal } from '@/lib/portal'
 
@@ -62,7 +63,10 @@ export function AdminPortal({ section }: { section: AdminSection }) {
     </header>
     <div className="mx-auto max-w-6xl space-y-5 p-5">
       <Feedback>{error}</Feedback>
-      {email ? <AdminView email={email} section={section} />
+      {email ? <>
+        {settings && <DocumentTypeSettings />}
+        <AdminView email={email} section={section} />
+      </>
         : denied ? <Empty>This account does not have platform administrator access. <Link className="font-semibold text-[#168708]" href="/">Return to the portal</Link></Empty>
         : !error && <Empty>Checking your session…</Empty>}
     </div>

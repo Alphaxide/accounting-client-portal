@@ -1,6 +1,6 @@
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
@@ -56,14 +56,33 @@ struct AccessChange {
     input: Value,
 }
 
+#[derive(Deserialize)]
+struct DocumentTypeScope {
+    workspace_id: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+struct DocumentTypeStatus {
+    type_id: Uuid,
+    enabled: bool,
+}
+
 pub(crate) fn router(supabase: Supabase) -> Router {
     Router::new()
         .route("/api/v1/access-admin", get(read).post(change))
         .route("/api/v1/access-admin/status", get(status))
         .route("/api/v1/access-admin/onboard", axum::routing::post(onboard))
         .route(
+            "/api/v1/document-type-settings",
+            get(read_document_type_settings).post(change_document_type_status),
+        )
+        .route(
             "/api/v1/workspaces/{workspace}/objectives",
             get(read_objectives).post(change_objectives),
+        )
+        .route(
+            "/api/v1/workspaces/{workspace}/document-operations",
+            get(read_document_operations).post(change_document_operations),
         )
         .route(
             "/api/v1/workspaces/{workspace}/team",
@@ -226,6 +245,61 @@ async fn change_objectives(
     let data =
         json!({ "workspace_id": workspace, "operation": change.operation, "input": change.input });
     let result = read_rpc(rpc(&supabase, token, "change_objective_workspaces", &data)?).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
+}
+
+async fn read_document_operations(
+    State(supabase): State<Supabase>,
+    Path(workspace): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, AdminError> {
+    let token = bearer(&headers)?;
+    supabase.verify_user(token).await?;
+    let request = supabase
+        .get("/rest/v1/rpc/read_firm_document_operations", token)?
+        .query(&[("workspace_id", workspace)]);
+    let data = read_rpc(request).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(data)))
+}
+
+async fn read_document_type_settings(
+    State(supabase): State<Supabase>,
+    Query(scope): Query<DocumentTypeScope>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, AdminError> {
+    let token = bearer(&headers)?;
+    supabase.verify_user(token).await?;
+    let input = json!({ "workspace_id": scope.workspace_id });
+    let data = read_rpc(rpc(&supabase, token, "read_document_type_settings", &input)?).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(data)))
+}
+
+async fn change_document_type_status(
+    State(supabase): State<Supabase>,
+    Query(scope): Query<DocumentTypeScope>,
+    headers: HeaderMap,
+    Json(status): Json<DocumentTypeStatus>,
+) -> Result<impl IntoResponse, AdminError> {
+    let token = bearer(&headers)?;
+    supabase.verify_user(token).await?;
+    let input = json!({
+        "workspace_id": scope.workspace_id, "type_id": status.type_id, "enabled": status.enabled
+    });
+    let data = read_rpc(rpc(&supabase, token, "change_document_type_status", &input)?).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(data)))
+}
+
+async fn change_document_operations(
+    State(supabase): State<Supabase>,
+    Path(workspace): Path<Uuid>,
+    headers: HeaderMap,
+    Json(change): Json<AccessChange>,
+) -> Result<impl IntoResponse, AdminError> {
+    let token = bearer(&headers)?;
+    supabase.verify_user(token).await?;
+    let data =
+        json!({ "workspace_id": workspace, "operation": change.operation, "input": change.input });
+    let result = read_rpc(rpc(&supabase, token, "change_firm_document_operations", &data)?).await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
 }
 
