@@ -73,6 +73,10 @@ pub(crate) fn router(supabase: Supabase) -> Router {
         .route("/api/v1/access-admin/status", get(status))
         .route("/api/v1/access-admin/onboard", axum::routing::post(onboard))
         .route(
+            "/api/v1/platform-branding",
+            get(read_branding).put(save_branding),
+        )
+        .route(
             "/api/v1/document-type-settings",
             get(read_document_type_settings).post(change_document_type_status),
         )
@@ -89,6 +93,31 @@ pub(crate) fn router(supabase: Supabase) -> Router {
             get(read_team).post(change_team),
         )
         .with_state(supabase)
+}
+
+async fn read_branding(State(supabase): State<Supabase>) -> Result<impl IntoResponse, AdminError> {
+    let url = supabase
+        .base_url
+        .join("/rest/v1/rpc/read_platform_branding")
+        .map_err(|_| AdminError::unavailable())?;
+    let request = supabase
+        .client
+        .get(url)
+        .header("apikey", &supabase.publishable_key);
+    let data = read_rpc(request).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(data)))
+}
+
+async fn save_branding(
+    State(supabase): State<Supabase>,
+    headers: HeaderMap,
+    Json(branding): Json<Value>,
+) -> Result<impl IntoResponse, AdminError> {
+    let token = bearer(&headers)?;
+    supabase.verify_user(token).await?;
+    let input = json!({ "settings": branding });
+    let data = read_rpc(rpc(&supabase, token, "save_platform_branding", &input)?).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(data)))
 }
 
 async fn status(
@@ -396,6 +425,9 @@ async fn read_rpc(request: reqwest::RequestBuilder) -> Result<Value, AdminError>
             }
             Some("Ended engagements are read-only") => "engagement_ended",
             Some("Enter valid engagement dates and a service scope") => "invalid_engagement_dates",
+            Some("Invalid platform logo") => "invalid_platform_logo",
+            Some("Invalid platform branding") => "invalid_platform_branding",
+            Some("Platform branding changed") => "platform_branding_changed",
             _ => return Err(AdminError::from_status(status)),
         };
         return Err(AdminError(status, code));

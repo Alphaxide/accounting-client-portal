@@ -10,6 +10,7 @@ import { chromium } from 'playwright'
 const require = createRequire(import.meta.url)
 const workspace = { id: '20000000-0000-4000-8000-000000000001', name: 'Test Business', kind: 'client', roles: ['client_owner'] }
 const entity = { id: '30000000-0000-4000-8000-000000000001', name: 'Test Entity' }
+const defaultBranding = { name: 'Ledgerly', logo: null, support_email: null, support_phone: null, revision: 0 }
 const request = {
   id: '40000000-0000-4000-8000-000000000001',
   title: 'April statements', client_name: workspace.name, entity_id: entity.id, entity_name: entity.name,
@@ -81,6 +82,7 @@ async function openPortal(t, {
     ['workspaces', { workspaces: platformAdmin ? [] : [accountWorkspace] }],
     ['access-admin/status', platformAdmin],
     ['access-admin', { organisations: [], memberships: [], audit: [] }],
+    ['platform-branding', defaultBranding],
     ['document-type-settings', documentTypeSettings],
     [root, { ...accountWorkspace, entities: [entity], engagements }],
     [root + '/documents', { items: [], has_more: false }],
@@ -383,4 +385,39 @@ test('the platform administrator can open the dashboard and settings', async (t)
   await page.getByRole('button', { name: 'Activate VAT Return', exact: true }).click()
   await page.getByRole('button', { name: 'Deactivate VAT Return' }).waitFor()
   assert.ok(seen.adminReads >= 2)
+})
+
+test('a platform administrator can save, reload, and remove branding', async (t) => {
+  const { page } = await openPortal(t, { platformAdmin: true })
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQWcHwHwADTAG8a7dw4AAAAABJRU5ErkJggg=='
+  let branding = defaultBranding
+  await page.route('**/api/portal/platform-branding', (route) => {
+    if (route.request().method() === 'PUT') {
+      const input = route.request().postDataJSON()
+      assert.equal(input.revision, branding.revision)
+      branding = { ...input, revision: branding.revision + 1 }
+    }
+    return route.fulfill({ json: branding })
+  })
+
+  await page.goto(origin + '/admin/settings')
+  await page.getByLabel('Platform name').fill('Example Advisory')
+  await page.getByLabel('Support email').fill('support@example.test')
+  await page.getByLabel('Support phone').fill('+254 700 123 456')
+  await page.getByLabel('Platform logo').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
+  await page.getByRole('button', { name: 'Save branding' }).click()
+  await page.getByText('Platform branding saved.').waitFor()
+  assert.deepEqual(branding, {
+    name: 'Example Advisory', logo: 'data:image/png;base64,' + png,
+    support_email: 'support@example.test', support_phone: '+254 700 123 456', revision: 1,
+  })
+
+  await page.reload()
+  await page.getByRole('button', { name: 'Remove logo' }).click()
+  assert.equal(await page.getByLabel('Platform name').inputValue(), 'Example Advisory')
+  assert.equal(await page.getByLabel('Support email').inputValue(), 'support@example.test')
+  assert.equal(await page.getByLabel('Support phone').inputValue(), '+254 700 123 456')
+  await page.getByRole('button', { name: 'Save branding' }).click()
+  await page.getByText('Platform branding saved.').waitFor()
+  assert.equal(branding.logo, null)
 })

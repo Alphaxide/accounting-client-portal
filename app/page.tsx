@@ -9,6 +9,7 @@ import {
   LayoutDashboard, Menu, MessageSquare, Plus, Search, X,
 } from 'lucide-react'
 import { LoginScreen } from '@/components/portal-login'
+import { BrandIdentity, SupportContact, usePlatformBranding } from '@/components/platform-branding'
 import { MessagesView } from '@/components/portal-messages'
 import { CompanyDrawer } from '@/components/portal-company'
 import { DocumentDrawer, RequestDrawer, RequestModal, UploadModal } from '@/components/portal-details'
@@ -63,6 +64,7 @@ function writeRoute(section: View, engagement: string, objective: string, worksp
 }
 
 export default function Page() {
+  const branding = usePlatformBranding()
   const router = useRouter()
   const [identity, setIdentity] = useState<Identity | null>(null)
   const [sessionLoading, setSessionLoading] = useState(true)
@@ -329,7 +331,7 @@ export default function Page() {
   const overdueWork = engagementId ? data?.work?.engagement_counts?.[engagementId]?.overdue ?? 0 : data?.work?.counts.overdue ?? 0
   const actionableOverdue = isFirm && !engagementId ? overdueWork : Math.max(0, overdueWork - overdue.length)
   const activityKey = JSON.stringify([overdue.map((item) => item.id), activity.map((item) => item.version_id), actionableOverdue])
-  const initials = (workspace?.name ?? 'Ledgerly').split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase()
+  const initials = (workspace?.name ?? branding.name).split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase()
   const close = () => setDialog(null)
   const term = search.trim().toLowerCase()
   const includesTerm = (...values: (string | null)[]) => !!term && values.some((value) => value?.toLowerCase().includes(term))
@@ -344,9 +346,8 @@ export default function Page() {
     {mobile && <button className="fixed inset-0 z-30 bg-black/25 lg:hidden" aria-label="Close navigation overlay" onClick={() => setMobile(false)} />}
     <aside className={`fixed inset-y-0 left-0 z-40 flex w-[260px] flex-col border-r border-white/60 transition-transform lg:translate-x-0 ${selectedEngagement ? 'bg-white/75 shadow-[12px_0_48px_rgba(42,66,37,0.08)] backdrop-blur-2xl' : 'bg-white'} ${mobile ? 'translate-x-0' : '-translate-x-full'}`}>
       <div className="flex h-[72px] items-center justify-between border-b border-[#eeeeea] px-6">
-        <button className="flex items-center gap-2.5" onClick={() => navigate('overview')} aria-label="Go to Ledgerly home">
-          <span className="flex h-8 w-8 items-center justify-center rounded-md bg-[#14a800] text-sm font-bold text-white">L</span>
-          <span className="text-[17px] font-semibold tracking-[-0.03em]">ledgerly</span>
+        <button className="min-w-0 text-left" onClick={() => navigate('overview')} aria-label={'Go to ' + branding.name + ' home'}>
+          <BrandIdentity {...branding} className="max-w-full text-[17px]" />
         </button>
         <button className="rounded-md p-1 text-[#7a7a74] lg:hidden" onClick={() => setMobile(false)} aria-label="Close navigation"><X size={18} /></button>
       </div>
@@ -452,7 +453,7 @@ export default function Page() {
           </div>
         </div>
         {needsUploadAssignment && (view === 'overview' || view === 'documents' || view === 'requests') && <p className="mb-4 text-xs text-[#62625d]">
-          Ask your Ledgerly administrator for an entity-wide assignment to upload documents for this business.
+          Ask your {branding.name} administrator for an entity-wide assignment to upload documents for this business.
         </p>}
         {isFirm && !showCreate && <p id="request-availability" className="mb-4 text-xs text-[#777770]">{requestAvailability}</p>}
         {isFirm && !identity.fullName && view === 'overview' && <div className="mb-4"><button className={secondary} onClick={() => setDialog({ type: 'personal' })}>Add your full name</button></div>}
@@ -585,6 +586,7 @@ export default function Page() {
       <dl className="space-y-3 text-xs"><div><dt className="font-semibold">Documents</dt><dd>Open a document for its review status, timeline, and available downloads.</dd></div>
         <div><dt className="font-semibold">Requests</dt><dd>Open a request to reply, attach a file, or review a client response.</dd></div>
         <div><dt className="font-semibold">Workspace access</dt><dd>Ask your workspace administrator to review your membership and entity assignments.</dd></div></dl>
+      <SupportContact branding={branding} />
     </Surface>}
     {dialog?.type === 'company' && <CompanyDrawer workspace={workspaceId} engagement={dialog.engagement} onClose={close} />}
     {dialog?.type === 'task' && <TaskDrawer item={dialog.item} workspace={workspaceId} onClose={close} onSaved={() => reload('Task updated.')} />}

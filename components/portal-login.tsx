@@ -3,12 +3,14 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { portal } from '@/lib/portal'
+import { BrandIdentity, SupportContact, usePlatformBranding } from './platform-branding'
 import { Feedback, Field, secondary } from './portal-ui'
 
 export function LoginScreen({ onLogin, sessionError = '', onRetry, admin = false, setupMode }: {
   setupMode?: 'invite' | 'recovery'; onLogin?: (email: string, password: string, remember: boolean, kind: 'firm' | 'client') => Promise<void>
   sessionError?: string; onRetry?: () => void; admin?: boolean
 }) {
+  const branding = usePlatformBranding()
   const [kind, setKind] = useState<'firm' | 'client'>('firm')
   const [email, setEmail] = useState('')
   const [step, setStep] = useState<'login' | 'email' | 'code' | 'password'>(setupMode ? 'code' : 'login')
@@ -58,14 +60,13 @@ export function LoginScreen({ onLogin, sessionError = '', onRetry, admin = false
 
   const tab = (active: boolean) => 'rounded-lg px-3 py-3 text-left text-xs font-semibold transition ' +
     (active ? 'bg-white text-[#168708] shadow-sm' : 'text-[#777770]')
-  const heading = step === 'login' ? admin ? 'Administrator sign-in' : 'Sign in to Ledgerly' : invite ? 'Accept your invitation' : 'Reset your password'
+  const heading = step === 'login' ? admin ? 'Administrator sign-in' : 'Sign in to ' + branding.name : invite ? 'Accept your invitation' : 'Reset your password'
   const button = { login: admin ? 'Sign in to admin' : 'Continue as ' + (kind === 'firm' ? 'accounting team' : 'business client'),
     email: 'Send recovery code', code: 'Verify code', password: 'Save password' }[step]
 
   return <main className="flex min-h-screen bg-[#f7f7f5] text-[#202124]">
     <section className="hidden w-[46%] flex-col justify-between bg-[#173b1a] p-10 text-white lg:flex">
-      <div><div className="flex items-center gap-2.5"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#14a800] text-sm font-bold">L</span>
-        <span className="text-lg font-semibold tracking-[-0.04em]">ledgerly</span></div>
+      <div><BrandIdentity {...branding} className="max-w-full text-lg" />
         <div className="mt-28 max-w-md"><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#b7e4ae]">Secure client workspaces</p>
           <h1 className="mt-5 text-5xl font-semibold leading-[1.05] tracking-[-0.06em]">Keep every filing, request, and deadline moving.</h1>
           <p className="mt-6 text-sm leading-6 text-[#d5e7d2]">A shared document workspace built for accounting teams and the businesses they support.</p>
@@ -74,11 +75,10 @@ export function LoginScreen({ onLogin, sessionError = '', onRetry, admin = false
     </section>
     <section className="flex flex-1 items-center justify-center px-5 py-10 sm:px-10">
       <div className="w-full max-w-[430px]">
-        <div className="mb-10 flex items-center gap-2.5 lg:hidden"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#14a800] text-sm font-bold text-white">L</span>
-          <span className="text-lg font-semibold tracking-[-0.04em]">ledgerly</span></div>
+        <div className="mb-10 lg:hidden"><BrandIdentity {...branding} className="max-w-full text-lg" /></div>
         <div className="mb-8">
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#168708]">Welcome back</p>
-          <h2 className="mt-2 text-3xl font-semibold tracking-[-0.05em]">{heading}</h2>
+          <h2 className="mt-2 break-words text-3xl font-semibold tracking-[-0.05em]">{heading}</h2>
           {step === 'login' && !admin && <p className="mt-2 text-sm text-[#777770]">Choose your workspace to continue.</p>}
         </div>
         {step === 'login' && !admin && <div className="mb-6 grid grid-cols-2 gap-2 rounded-xl bg-[#edede8] p-1">
@@ -117,6 +117,7 @@ export function LoginScreen({ onLogin, sessionError = '', onRetry, admin = false
         {step === 'login' && admin && <Link href="/" className="mt-5 inline-block text-xs font-semibold text-[#168708]">
           Back to client and firm sign-in
         </Link>}
+        {(branding.support_email || branding.support_phone) && <div className="mt-6"><SupportContact branding={branding} /></div>}
       </div>
     </section>
   </main>

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { fetchPlatformBranding } from '@/lib/platform-branding-server'
 
 const access = 'ledgerly-access'
 const refresh = 'ledgerly-refresh'
@@ -72,7 +73,7 @@ async function readSession(response: Response): Promise<Session> {
 
 class InvalidInput extends Error {}
 
-async function body(request: NextRequest): Promise<Record<string, unknown>> {
+async function body(request: NextRequest, limit = 32_768): Promise<Record<string, unknown>> {
   if (!request.headers.get('content-type')?.startsWith('application/json') || !request.body) throw new InvalidInput()
   const stream = request.body.getReader()
   const decoder = new TextDecoder()
@@ -83,7 +84,7 @@ async function body(request: NextRequest): Promise<Record<string, unknown>> {
       const { value, done } = await stream.read()
       if (done) break
       count += value.byteLength
-      if (count > 32_768) {
+      if (count > limit) {
         await stream.cancel()
         throw new InvalidInput()
       }
@@ -159,6 +160,9 @@ async function relay(response: Response) {
     access_change_conflict: 'These access records do not match. Check the firm, role, entity and assignment.',
     access_admin_denied: 'Your administrator role does not allow this access change.',
     invalid_access_change: 'Check the email address and the selected workspace and role.',
+    invalid_platform_logo: 'Choose a valid PNG, JPEG, or WebP logo up to 128 KB.',
+    invalid_platform_branding: 'Check the platform name, support email, and phone number.',
+    platform_branding_changed: 'Someone else saved branding changes. Reload the saved settings and try again.',
   }
   return failure(reasons[code] ?? messages[response.status] ?? 'The backend is temporarily unavailable.', response.status)
 }
@@ -237,6 +241,12 @@ async function route(request: NextRequest, context: { params: Promise<{ path: st
   try {
     if (request.method !== 'GET' && !fromSameOrigin(request)) return failure('Request origin denied.', 403)
     const path = (await context.params).path.join('/')
+    if (path === 'platform-branding') {
+      if (request.method === 'GET') return await relay(await fetchPlatformBranding())
+      if (request.method !== 'PUT') return failure('Method unavailable.', 405)
+      const payload = await body(request, 180_000)
+      return await authenticated(request, (token) => rust(path, request, token, payload))
+    }
     if (['personal-details', 'session', 'sign-in', 'admin-sign-in', 'sign-out', 'recover', 'verify-recovery', 'reset-password'].includes(path)) {
       return await identity(path, request)
     }
