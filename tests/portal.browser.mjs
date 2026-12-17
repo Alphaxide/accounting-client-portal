@@ -86,7 +86,7 @@ async function openPortal(t, {
     ['document-type-settings', documentTypeSettings],
     [root, { ...accountWorkspace, entities: [entity], engagements }],
     [root + '/documents', { items: [], has_more: false }],
-    [root + '/documents/requests', { requests: [request], entities: [] }],
+    [root + '/documents/requests', { requests: [structuredClone(request)], entities: [] }],
     [root + '/documents/types', documentTypes],
     [root + '/document-operations', { reference_types: referenceTypes, groups: [], schedules: [] }],
     [root + '/documents/upload-entities', uploadEntities],
@@ -110,7 +110,11 @@ async function openPortal(t, {
       return route.fulfill({ json: { version_id: upload.request_id, upload_url: origin + '/fixture-storage/' + upload.request_id } })
     }
     if (path.startsWith(root + '/documents/uploads/') && path.endsWith('/complete')) {
-      seen.confirmations.push(path.split('/').at(-2))
+      const version = path.split('/').at(-2)
+      seen.confirmations.push(version)
+      const upload = seen.registrations.find((item) => item.request_id === version)
+      const linked = fixtures.get(root + '/documents/requests').requests.find((item) => item.id === upload.linked_request_id)
+      if (linked) linked.files.push({ id: version, filename: upload.filename })
       return route.fulfill({ json: {} })
     }
     if (path === 'access-admin') seen.adminReads++
@@ -209,11 +213,69 @@ test('an assigned client accountant can upload after correcting a rejected batch
   await picker.setInputFiles(valid)
   await submit.click()
   await page.getByText('Upload complete.', { exact: true }).waitFor()
+  await page.getByRole('button', { name: /April statements.*In progress/ }).waitFor()
   assert.equal(await dialog.count(), 0)
   assert.equal(seen.registrations.length, 1)
   assert.equal(seen.registrations[0].linked_request_id, request.id)
   assert.deepEqual(seen.transfers, [valid.buffer])
   assert.deepEqual(seen.confirmations, [seen.registrations[0].request_id])
+})
+
+test('a firm accountant can accept an in-progress document in one click', async (t) => {
+  const engagement = { id: '50000000-0000-4000-8000-000000000001', client_id: workspace.id, client_name: workspace.name,
+    service_scope: 'Audit', can_review_documents: true, entities: [entity] }
+  const document = { document_id: request.id, version_id: '60000000-0000-4000-8000-000000000001', version_number: 1, is_current: true,
+    filename: 'statement.pdf', uploaded_at: '2030-04-01T00:00:00Z', scan_status: 'clean', decision: null, can_review: false, can_approve: true,
+    entity_id: entity.id, entity_name: entity.name, period_start: '2030-03-01', period_end: '2030-03-31' }
+  const { page } = await openPortal(t, { role: 'firm_partner_owner', engagements: [engagement], scopedRecords: { [engagement.id]: { documents: [document] } } })
+  const base = '**/api/portal/workspaces/' + workspace.id + '/engagements/' + engagement.id + '/documents/'
+  await page.route(base + document.document_id + '/timeline', (route) => route.fulfill({ json: { versions: [], edits: [], comments: [] } }))
+  await page.route(base + document.version_id + '/review', (route) => {
+    assert.deepEqual(route.request().postDataJSON(), { decision: 'approved', reason: null })
+    Object.assign(document, { decision: 'approved', can_approve: false })
+    return route.fulfill({ json: true })
+  })
+  await page.goto(origin + '/?view=documents&workspace=' + workspace.id + '&engagement=' + engagement.id)
+  await page.getByRole('button', { name: /^statement\.pdf\b/ }).click()
+  const drawer = page.getByRole('dialog')
+  await drawer.getByText('In progress', { exact: true }).waitFor()
+  await drawer.getByRole('button', { name: 'Accept document' }).click()
+  await drawer.getByText('Approved', { exact: true }).waitFor()
+  assert.equal(await drawer.getByRole('button', { name: 'Accept document' }).count(), 0)
+})
+
+test('the shared chat updates automatically and posts to the same group', async (t) => {
+  const { page } = await openPortal(t)
+  page.setDefaultTimeout(15_000)
+  const path = '**/api/portal/workspaces/' + workspace.id + '/conversations'
+  const roster = [
+    { id: 'director', side: 'client', name: 'Director One', mine: true },
+    { id: 'finance', side: 'client', name: 'Finance One', mine: false },
+    { id: 'auditor', side: 'firm', name: 'Auditor One', mine: false },
+  ]
+  const messages = [{ id: 'first', author_side: 'client', author_name: 'Finance One', message: 'The statements are ready.', created_at: request.created_at }]
+  await page.route(path, (route) => route.fulfill({ json: [{ id: request.id, client_name: workspace.name, firm_name: request.firm_name,
+    entity_name: entity.name, entity_id: entity.id, service_scope: 'Audit', participants: roster }] }))
+  await page.route(path + '/' + request.id + '/read', (route) => route.fulfill({ json: true }))
+  await page.route(path + '/' + request.id, (route) => {
+    if (route.request().method() === 'POST') {
+      const input = route.request().postDataJSON()
+      messages.push({ id: input.message_id, author_side: 'client', mine: true, message: input.message, created_at: request.created_at })
+      return route.fulfill({ json: true })
+    }
+    return route.fulfill({ json: { items: messages, has_more: false } })
+  })
+  await page.goto(origin + '/?view=messages&workspace=' + workspace.id)
+  await page.getByText('Accounting & Finance Team', { exact: true }).waitFor()
+  await page.getByText('3 participants', { exact: true }).click()
+  await page.getByRole('listitem').filter({ hasText: 'Auditor One' }).waitFor()
+  const chat = page.getByRole('log', { name: 'Group messages' })
+  await chat.getByText('The statements are ready.').waitFor()
+  messages.push({ id: 'second', author_side: 'firm', author_name: 'Auditor One', message: 'We have started the audit.', created_at: request.created_at })
+  await chat.getByText('We have started the audit.').waitFor({ timeout: 15_000 })
+  await page.getByRole('textbox', { name: 'Write a message' }).fill('Thanks, everyone.')
+  await page.getByRole('button', { name: 'Send message' }).click()
+  await chat.getByText('Thanks, everyone.').waitFor()
 })
 
 

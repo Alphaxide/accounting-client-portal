@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Download, FileText, History, Send, UploadCloud } from 'lucide-react'
 import {
-  documentStatus, fileExtension, formatDate, formatTime, portal, PortalError, requestFileFormats, requestStatus, saveBlob, todayInNairobi, uploadFile, validateUploadFile,
+  documentStatus, fileExtension, formatDate, formatTime, portal, PortalError, requestFileFormats, requestIsOverdue, requestStatus, saveBlob, todayInNairobi, uploadFile, validateUploadFile,
   type Comment, type DocumentRecord, type DocumentType, type Engagement, type Entity, type RequestRecord, type Timeline, type UploadTarget,
 } from '@/lib/portal'
 import { Empty, Feedback, Field, Status, Surface, field, primary, secondary } from './portal-ui'
@@ -65,14 +65,14 @@ function text(data: FormData, key: string) {
 export function UploadModal({ workspace, entities, types, request, replacement, replacementFormat, publishableKey, onClose, onSaved }: {
   workspace: string; entities: Entity[]; types: DocumentType[]; request?: RequestRecord; replacement?: DocumentRecord
   replacementFormat?: RequestRecord['file_format']
-  publishableKey: string; onClose: () => void; onSaved: () => void
+  publishableKey: string; onClose: () => void; onSaved: (partial?: boolean) => void
 }) {
   const [files, setFiles] = useState<{ file: File; id: string }[]>([])
   const [completed, setCompleted] = useState<string[]>([])
   const [entityId, setEntityId] = useState(request?.entity_id ?? entities[0]?.id ?? '')
   const initialType = request && existingType(request)
   const retryTarget = useRef<UploadTarget | null>(null)
-  const mutation = useMutation(onSaved)
+  const mutation = useMutation(() => onSaved())
   const reportingEnd = todayInNairobi()
   const locked = retryTarget.current !== null || mutation.busy
   const format = request?.file_format ?? replacementFormat
@@ -100,10 +100,17 @@ export function UploadModal({ workspace, entities, types, request, replacement, 
       if (invalid) throw new Error('Choose a ' + fileFormat.label + ' file for this request. Check ' + invalid.file.name + '.')
       for (const { file } of files) validateUploadFile(file)
       retryTarget.current = target
-      for (const { file, id } of files) {
-        if (completed.includes(id)) continue
-        await uploadFile(workspace, publishableKey, target, file, id)
-        setCompleted((previous) => [...previous, id])
+      let confirmed = false
+      try {
+        for (const { file, id } of files) {
+          if (completed.includes(id)) continue
+          await uploadFile(workspace, publishableKey, target, file, id)
+          confirmed = true
+          setCompleted((previous) => [...previous, id])
+        }
+      } catch (error) {
+        if (confirmed) onSaved(true)
+        throw error
       }
     }, onClose)
   }
@@ -309,12 +316,15 @@ export function RequestDrawer({ request: loadedRequest, isClient, canUpload, onC
   const request = saved && saved.edit_version > (loadedRequest.edit_version ?? 0) ? { ...loadedRequest, ...saved } : loadedRequest
   const mutation = useMutation(onSaved)
   const path = request.scope + '/documents/requests/' + request.id
+  const today = todayInNairobi()
+  const status = requestStatus(request, today)
   if (editing) return <RequestEditForm request={request} path={path} onClose={onClose} onCancel={() => setEditing(false)}
     onReload={() => { setEditing(false); onReload() }}
     onSaved={(details) => { setSaved(details); setEditing(false); onSaved() }} />
 
   return <Surface drawer title={request.title} eyebrow="Document request" onClose={onClose}>
-    <div className="flex flex-wrap items-center gap-2 text-xs"><Status label={requestStatus(request, todayInNairobi())} />
+    <div className="flex flex-wrap items-center gap-2 text-xs"><Status label={status} />
+      {status === 'In progress' && requestIsOverdue(request, today) && <Status label="Overdue" />}
       <span className="capitalize">{request.priority} priority</span>{(request.repeat_monthly || request.series_request_id) && <Status label="Monthly" />}</div>
     <p className="text-xs text-[#777770]">{request.client_name} · {request.entity_name} · Due {formatDate(request.due_on)}</p>
     {(request.category || request.file_format) && <dl className="space-y-1 text-xs">
@@ -353,12 +363,17 @@ export function DocumentDrawer({ doc, recordedVersion, types, onClose, onSaved, 
   const [loadError, setLoadError] = useState('')
   const [editing, setEditing] = useState(false)
   const [reviewing, setReviewing] = useState<'approved' | 'rejected' | null>(null)
+  const [acceptedVersion, setAcceptedVersion] = useState<string>()
+  const acceptanceNote = useRef<HTMLTextAreaElement>(null)
   const [revision, setRevision] = useState(0)
   const [downloading, setDownloading] = useState(false)
   const mutation = useMutation(() => { setRevision((value) => value + 1); onSaved() })
   const path = doc.scope + '/documents/'
   const details = path + doc.document_id
   const firmId = doc.scope.includes('/engagements/') ? doc.scope.split('/')[1] : ''
+  const accepted = acceptedVersion === doc.version_id
+  const canApprove = !accepted && (doc.can_approve ?? doc.can_review)
+  const canReject = !accepted && doc.can_review
   const workspaceEvents = [...(timeline?.workspace_events ?? []), ...(timeline?.workspace_submissions ?? [])]
     .sort((a, b) => b.at.localeCompare(a.at))
   const workspaceActions = { linked: 'Linked to', unlinked: 'Removed from', used: 'Used to complete', recorded_output: 'Recorded as output for', submitted: 'Submitted for' }
@@ -401,16 +416,24 @@ export function DocumentDrawer({ doc, recordedVersion, types, onClose, onSaved, 
   }
   return <Surface drawer title={doc.filename} eyebrow="Document details" onClose={onClose}>
     <div className="flex min-h-32 flex-col items-center justify-center gap-2 rounded-xl border border-[#e8e8e3] bg-[#f7f7f4] p-4">
-      <FileText size={38} className="text-[#8ba387]" /><Status label={documentStatus(doc)} />
+      <FileText size={38} className="text-[#8ba387]" /><Status label={documentStatus(accepted ? { ...doc, decision: 'approved' } : doc)} />
       {doc.scan_status === 'clean' && <button className={secondary} disabled={downloading}
         onClick={() => void download(doc.version_id, doc.filename)}><Download size={15} /> Download</button>}
     </div>
     <div className="flex flex-wrap gap-2">
-      {(doc.can_approve ?? doc.can_review) && <button className={primary} onClick={() => setReviewing('approved')}>Approve document</button>}
-      {doc.can_review && <button className={secondary} onClick={() => setReviewing('rejected')}>Request changes</button>}
+      {canApprove && (firmId ? <button className={primary} disabled={mutation.busy} onClick={() => {
+        const reason = acceptanceNote.current?.value.trim() || null
+        void mutation.run(() => portal(path + doc.version_id + '/review', { data: { decision: 'approved', reason } }),
+          () => { setAcceptedVersion(doc.version_id); setReviewing(null) })
+      }}>Accept document</button> : <button className={primary} disabled={mutation.busy} onClick={() => setReviewing('approved')}>Approve document</button>)}
+      {canReject && <button className={secondary} disabled={mutation.busy} onClick={() => setReviewing('rejected')}>Request changes</button>}
       {canReplace && <button className={secondary} onClick={onReplace}>Upload new version</button>}
       {timeline?.can_edit && <button className={secondary} onClick={() => setEditing(!editing)}>{editing ? 'Cancel edit' : 'Edit details'}</button>}
     </div>
+    {firmId && canApprove && reviewing !== 'rejected' && <details key={doc.version_id} className="text-xs">
+      <summary className="cursor-pointer font-medium">Add an acceptance note</summary>
+      <textarea ref={acceptanceNote} className={field} aria-label="Acceptance note" maxLength={1000} disabled={mutation.busy} />
+    </details>}
     {reviewing && <form className="space-y-2" onSubmit={(event) => {
       event.preventDefault()
       const reason = text(new FormData(event.currentTarget), 'reason')
@@ -452,7 +475,6 @@ export function DocumentDrawer({ doc, recordedVersion, types, onClose, onSaved, 
             onClick={() => void download(version.id, version.filename)} aria-label={'Download version ' + version.number}><Download size={15} /></button>}
         </div>
         <p className="mt-1">{version.filename} · Uploaded {formatTime(version.uploaded_at)}{version.uploaded_by && ' by ' + version.uploaded_by}</p>
-        <p className="mt-1 text-[#777770]">Uploaded · available to download</p>
         {version.reviewed_at && <p className="mt-1">Reviewed {formatTime(version.reviewed_at)}{version.reviewed_by && ' by ' + version.reviewed_by} · {version.decision}</p>}
         {version.reason && <p className="mt-1 whitespace-pre-wrap">{version.reason}</p>}
       </div>)}

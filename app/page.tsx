@@ -16,7 +16,7 @@ import { DocumentDrawer, RequestDrawer, RequestModal, UploadModal } from '@/comp
 import { Dashboard, DocumentsView, FirmBusinessDirectory, FirmBusinessOverview, FirmPortfolioView, ReportsView, RequestsView, TasksView, type View } from '@/components/portal-views'
 import { Empty, Feedback, Field, Panel, Surface, field, panel, primary, secondary } from '@/components/portal-ui'
 import {
-  documentStatus, formatDate, formatTime, portal, PortalError, readIdentity, readWorkspace, roleNames, todayInNairobi,
+  documentStatus, formatDate, formatTime, portal, PortalError, readIdentity, readWorkspace, requestIsOverdue, roleNames, todayInNairobi,
   type DocumentRecord, type Identity, type RequestRecord, type WorkItem, type WorkspaceData,
 } from '@/lib/portal'
 
@@ -170,12 +170,12 @@ export default function Page() {
   }, [workspace, revision])
 
   useEffect(() => {
-    if (!workspace) return
+    if (!workspace || settledRevision !== revision) return
     const refresh = () => { if (!document.hidden) setRevision((value) => value + 1) }
-    const interval = window.setInterval(refresh, 60_000)
+    const interval = window.setInterval(refresh, view === 'documents' || view === 'requests' || view === 'tasks' ? 15_000 : 60_000)
     document.addEventListener('visibilitychange', refresh)
     return () => { window.clearInterval(interval); document.removeEventListener('visibilitychange', refresh) }
-  }, [workspace, data])
+  }, [workspace, view, revision, settledRevision])
 
   useEffect(() => {
     if (!toast) return
@@ -326,7 +326,7 @@ export default function Page() {
     if (isClient) return !!item.client
     return !(isFirm && ((selectedEngagement && item.id === 'clients') || (view === 'clients' && item.id === 'workspaces')))
   })
-  const overdue = requests.filter((request) => !request.completed_at && !!request.due_on && request.due_on < today)
+  const overdue = requests.filter((request) => requestIsOverdue(request, today))
   const activity = (isFirm && !engagementId ? [] : documents.slice(0, 3))
   const overdueWork = engagementId ? data?.work?.engagement_counts?.[engagementId]?.overdue ?? 0 : data?.work?.counts.overdue ?? 0
   const actionableOverdue = isFirm && !engagementId ? overdueWork : Math.max(0, overdueWork - overdue.length)
@@ -510,7 +510,7 @@ export default function Page() {
               {view === 'tasks' && (data.work ? <TasksView key={workspaceId + engagementId} workspace={workspaceId} engagementId={isFirm ? engagementId : undefined} summary={data.work} revision={revision} onTask={showTask} />
                 : <Panel title="Tasks & deadlines"><Empty>{data.loading ? 'Loading tasks…' : data.loadErrors.includes('Tasks') ? 'Tasks could not be loaded.' : 'Your role has no operational work items.'}</Empty></Panel>)}
               {view === 'reports' && <ReportsView documents={documents} requests={requests} allowExport={isClient || !!engagementId} />}
-              {view === 'messages' && <MessagesView key={workspaceId + engagementId} workspace={workspace} engagementId={engagementId} engagements={data.navigation.engagements} requests={requests} documents={documents} today={today} onRequest={showRequest} onDocument={showDocument} />}
+              {view === 'messages' && <MessagesView key={workspaceId + engagementId} workspace={workspace} engagementId={engagementId} requests={requests} documents={documents} today={today} onRequest={showRequest} onDocument={showDocument} />}
             </>}
       </main>
     </div>
@@ -559,7 +559,7 @@ export default function Page() {
     {dialog?.type === 'upload' && data && <UploadModal workspace={workspaceId} entities={data.uploadEntities} types={data.documentTypes} request={dialog.request}
       replacement={dialog.replacement} replacementFormat={dialog.replacement && data.requests.find((request) =>
         request.scope === dialog.replacement?.scope && request.files.some((file) => file.id === dialog.replacement?.document_id))?.file_format}
-      publishableKey={identity.publishableKey} onClose={close} onSaved={() => reload('Upload complete.')} />}
+      publishableKey={identity.publishableKey} onClose={close} onSaved={(partial) => reload(partial ? undefined : 'Upload complete.')} />}
     {dialog?.type === 'create' && data && <RequestModal workspace={workspaceId} engagements={engagements} initialEngagementId={selectedEngagement?.id ?? ''}
       types={data.documentTypes} onClose={close} onSaved={(id, engagement) => {
         openBusiness(engagement.id, 'requests')

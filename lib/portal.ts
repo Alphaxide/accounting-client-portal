@@ -6,7 +6,7 @@ export type Navigation = Workspace & { entities: Entity[]; engagements: Engageme
 export type Identity = { email: string; fullName: string; publishableKey: string; workspaces: Workspace[]; platformAdmin: boolean }
 
 export const roleNames: Record<WorkspaceRole, string> = {
-  client_owner: 'Client Owner',
+  client_owner: 'Accounting & Finance Team',
   client_accountant: 'Client Accountant',
   client_admin_it: 'Client Admin / IT',
   firm_partner_owner: 'Firm Partner / Owner',
@@ -65,6 +65,7 @@ export type DocumentVersion = {
   description: string | null
   size_bytes: number | null
   decision: 'approved' | 'rejected' | null
+  firm_accepted?: boolean | null
   reason: string | null
   reviewed_at: string | null
   can_review: boolean
@@ -230,18 +231,23 @@ async function readDocuments(path: string, signal: AbortSignal) {
   }
 }
 
-export function documentStatus(document: Pick<DocumentVersion, 'scan_status' | 'decision'>) {
+export function documentStatus(document: Pick<DocumentVersion, 'scan_status' | 'decision' | 'firm_accepted'>) {
   if (document.scan_status !== 'clean') return 'Unavailable'
-  if (document.decision === 'approved') return 'Approved'
   if (document.decision === 'rejected') return 'Rejected'
-  return 'Uploaded'
+  if (document.decision === 'approved' || document.firm_accepted) return 'Approved'
+  return 'In progress'
 }
 
 export function requestStatus(request: RequestRecord, today: string) {
   if (request.completed_at) return 'Complete'
+  if (request.files.length) return 'In progress'
   if (request.due_on && request.due_on < today) return 'Overdue'
-  if (request.files.length || request.comments.some((comment) => comment.author_side === 'client')) return 'In progress'
+  if (request.comments.some((comment) => comment.author_side === 'client')) return 'In progress'
   return 'Open'
+}
+
+export function requestIsOverdue(request: RequestRecord, today: string) {
+  return !request.completed_at && !!request.due_on && request.due_on < today
 }
 
 export function formatDate(date: string | null) {

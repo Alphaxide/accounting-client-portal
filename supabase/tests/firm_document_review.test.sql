@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(18);
+select plan(19);
 
 insert into auth.users (id) values
   ('10000000-0000-4000-8000-000000000001'), ('10000000-0000-4000-8000-000000000002'),
@@ -90,6 +90,8 @@ select is((select count(*) from cms_audit.audit_logs
   1::bigint, 'A retried firm review records one audit entry on the client organisation');
 select is((select count(*) from compliance_work.document_reviews where version_id = (select id from test_versions where label = 'covered')),
   0::bigint, 'Firm approval leaves the client decision open');
+select is(public.list_client_documents('10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
+  'covered.csv', null, null, 0) #>> '{0,firm_accepted}', 'true', 'The client sees the firm acceptance of this version');
 update storage.objects set version = gen_random_uuid()::text
 where name = (select object_key from compliance_work.document_versions join test_versions using (id) where label = 'covered');
 select throws_ok($$ execute firm_download('covered') $$, 'PT409', null, 'A changed storage object cannot be downloaded');

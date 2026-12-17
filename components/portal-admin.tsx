@@ -320,13 +320,13 @@ function ClientOnboarding({ firms, memberships, onSaved }: {
     }
   }
 
-  return <Panel title="Onboard a client" detail="Create the client and legal entity, invite the client owner, and assign a firm partner.">
+  return <Panel title="Onboard a client" detail="Create the client and legal entity, invite the Accounting & Finance Team, and assign a firm partner.">
     {!firms.length ? <Empty>Create a firm and grant its partner access to get started.</Empty> :
       <form onSubmit={submit} className="space-y-4 p-5">
         <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
           <Field name="client_name" label="Client name" required maxLength={160} />
           <Field name="entity_name" label="Legal entity name" required maxLength={160} />
-          <Field name="email" label="Client owner email" type="email" required maxLength={254} />
+          <Field name="email" label="Accounting & Finance Team email" type="email" required maxLength={254} />
           <label className="block text-xs font-medium">Firm
             <select name="firm_id" required className={field} value={firmId} onChange={(event) => setFirmId(event.target.value)}>
               <option value="">Choose a firm</option>{firms.map((firm) => <option key={firm.id} value={firm.id}>{firm.name}</option>)}

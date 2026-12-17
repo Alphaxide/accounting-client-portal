@@ -148,6 +148,8 @@ struct DocumentVersion {
     uploaded_at: String,
     scan_status: String,
     decision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    firm_accepted: Option<bool>,
     reason: Option<String>,
     reviewed_at: Option<String>,
     can_review: bool,

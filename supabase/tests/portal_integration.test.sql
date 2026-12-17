@@ -1,11 +1,12 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(31);
+select plan(38);
 
 insert into auth.users (id) values
   ('10000000-0000-4000-8000-000000000001'), ('10000000-0000-4000-8000-000000000002'),
-  ('10000000-0000-4000-8000-000000000003'), ('10000000-0000-4000-8000-000000000004');
+  ('10000000-0000-4000-8000-000000000003'), ('10000000-0000-4000-8000-000000000004'),
+  ('10000000-0000-4000-8000-000000000005');
 insert into public.organisations (id, kind, name) values
   ('20000000-0000-4000-8000-000000000001', 'client', 'Client'),
   ('20000000-0000-4000-8000-000000000002', 'firm', 'First firm'),
@@ -14,10 +15,13 @@ insert into public.memberships (organisation_id, organisation_kind, user_id, rol
   ('20000000-0000-4000-8000-000000000001', 'client', '10000000-0000-4000-8000-000000000001', 'client_owner'),
   ('20000000-0000-4000-8000-000000000002', 'firm', '10000000-0000-4000-8000-000000000002', 'firm_partner_owner'),
   ('20000000-0000-4000-8000-000000000003', 'firm', '10000000-0000-4000-8000-000000000003', 'firm_partner_owner'),
-  ('20000000-0000-4000-8000-000000000001', 'client', '10000000-0000-4000-8000-000000000004', 'client_admin_it');
+  ('20000000-0000-4000-8000-000000000001', 'client', '10000000-0000-4000-8000-000000000004', 'client_admin_it'),
+  ('20000000-0000-4000-8000-000000000001', 'client', '10000000-0000-4000-8000-000000000005', 'client_accountant');
 insert into public.legal_entities (id, organisation_id, name) values
   ('30000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', 'Covered entity'),
   ('30000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', 'Other entity');
+insert into public.client_accountant_assignments (organisation_id, user_id, legal_entity_id) values
+  ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000001');
 insert into public.client_engagements
   (id, client_organisation_id, firm_organisation_id, service_scope, status, starts_at, approved_at)
 values
@@ -67,6 +71,14 @@ select 'compliance-evidence', object_key, '{"size":10,"mimetype":"text/csv"}' fr
 select complete_client_document_upload('10000000-0000-4000-8000-000000000001',
   '20000000-0000-4000-8000-000000000001', (select version_id from portal_fixture));
 
+select is((select action_label from compliance_work.workspace_work_items(
+  '20000000-0000-4000-8000-000000000001', 'client', '10000000-0000-4000-8000-000000000001')
+  where id = '70000000-0000-4000-8000-000000000001'), 'In progress · Files received',
+  'The client task updates after file confirmation');
+select is((select action_label from compliance_work.workspace_work_items(
+  '20000000-0000-4000-8000-000000000002', 'firm', '10000000-0000-4000-8000-000000000002')
+  where id = '70000000-0000-4000-8000-000000000001'), 'In progress · Files received',
+  'The firm task updates after file confirmation');
 select is(list_document_requests('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002',
   '50000000-0000-4000-8000-000000000001') #>> '{requests,0,files,0,filename}', 'statement.csv',
   'The assigned partner sees the submitted attachment');
@@ -142,12 +154,28 @@ set local role authenticated;
 set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000001';
 select is(jsonb_array_length(read_workspace_conversations('20000000-0000-4000-8000-000000000001', null)), 2,
   'The owner can open active assigned conversations');
+select is(jsonb_array_length(read_workspace_conversations('20000000-0000-4000-8000-000000000001', null) #> '{0,participants}'),
+  3, 'The engagement chat includes the owner, assigned accountant, and assigned firm partner');
 select send_workspace_message('20000000-0000-4000-8000-000000000001', null,
   '50000000-0000-4000-8000-000000000001', '90000000-0000-4000-8000-000000000003', 'General message');
+set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000005';
+select is(read_workspace_conversation_messages('20000000-0000-4000-8000-000000000001', null,
+  '50000000-0000-4000-8000-000000000001') #>> '{items,0,message}', 'General message', 'The accountant sees the owner’s message');
+select send_workspace_message('20000000-0000-4000-8000-000000000001', null,
+  '50000000-0000-4000-8000-000000000001', '90000000-0000-4000-8000-000000000023', 'Accountant reply');
+set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000001';
+select is(read_workspace_conversation_messages('20000000-0000-4000-8000-000000000001', null,
+  '50000000-0000-4000-8000-000000000001') #>> '{items,1,message}', 'Accountant reply', 'The owner sees the accountant’s reply');
+set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000004';
+select throws_ok($$ select read_workspace_conversation_messages('20000000-0000-4000-8000-000000000001', null,
+  '50000000-0000-4000-8000-000000000001') $$, 'PT404', null, 'Client IT is outside the engagement chat');
 set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000002';
 select is(read_workspace_conversation_messages('20000000-0000-4000-8000-000000000002',
   '50000000-0000-4000-8000-000000000001', '50000000-0000-4000-8000-000000000001') #>> '{items,0,message}',
   'General message', 'The assigned partner receives the message');
+select is(read_workspace_conversation_messages('20000000-0000-4000-8000-000000000002',
+  '50000000-0000-4000-8000-000000000001', '50000000-0000-4000-8000-000000000001') #>> '{items,1,message}',
+  'Accountant reply', 'The same accountant reply is visible to the firm');
 set local request.jwt.claim.sub = '10000000-0000-4000-8000-000000000003';
 select throws_ok($$ select read_workspace_conversation_messages('20000000-0000-4000-8000-000000000003',
   '50000000-0000-4000-8000-000000000002', '50000000-0000-4000-8000-000000000001') $$,

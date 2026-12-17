@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, ArrowUpRight, Building2, CalendarDays, CheckCircle2, Clock3, Download, FileText, Files, History, MessageSquare, Plus, Search, SlidersHorizontal, UploadCloud, Users, type LucideIcon } from 'lucide-react'
 import {
-  documentStatus, exportRegister, formatDate, formatSize, formatTime, portal, requestStatus, todayInNairobi,
+  documentStatus, exportRegister, formatDate, formatSize, formatTime, portal, requestIsOverdue, requestStatus, todayInNairobi,
   type DocumentRecord, type Engagement, type RequestRecord, type Work, type WorkItem, type WorkspaceData,
 } from '@/lib/portal'
 import { Empty, Feedback, Field, Panel, Stat, Status, field, panel, primary, secondary } from './portal-ui'
@@ -55,7 +55,7 @@ export function DocumentsView({ documents, isClient, search, onSearch, onSelect,
         <input aria-label="Search documents" value={search} onChange={(event) => onSearch(event.target.value)}
           placeholder="Search documents, clients, categories..." className="h-10 w-full rounded-lg border border-[#e3e3de] bg-[#fafaf8] pl-9 pr-3 text-xs outline-none" /></div>
       <select aria-label="Document status" value={status} onChange={(event) => setStatus(event.target.value)} className={field + ' sm:mt-0 sm:w-auto'}>
-        <option value="">All statuses</option>{['Approved', 'Uploaded', 'Rejected', 'Unavailable'].map((value) => <option key={value}>{value}</option>)}
+        <option value="">All statuses</option>{['Approved', 'In progress', 'Rejected', 'Unavailable'].map((value) => <option key={value}>{value}</option>)}
       </select>
       <select aria-label="Document type" value={type} onChange={(event) => setType(event.target.value)} className={field + ' sm:mt-0 sm:w-auto'}>
         <option value="">All document types</option>
@@ -103,9 +103,10 @@ export function RequestsView({ requests, today, onSelect, onCreate, onlyMessages
   const [type, setType] = useState('')
   const [query, setQuery] = useState('')
   const totalComplete = requests.filter((request) => !!request.completed_at).length
-  const overdue = requests.filter((request) => requestStatus(request, today) === 'Overdue').length
+  const overdue = requests.filter((request) => requestIsOverdue(request, today)).length
   const rows = requests.filter((request) =>
-    (filter === 'All requests' || filter === 'Monthly' && (request.repeat_monthly || request.series_request_id) || filter === requestStatus(request, today)) &&
+    (filter === 'All requests' || filter === 'Monthly' && (request.repeat_monthly || request.series_request_id) ||
+      filter === 'Overdue' && requestIsOverdue(request, today) || filter === requestStatus(request, today)) &&
     (!type || documentType(request.category) === type) &&
     (!query.trim() || [request.title, request.client_name, request.category].some((value) => value?.toLowerCase().includes(query.trim().toLowerCase()))))
   return <div className="space-y-5">
@@ -114,7 +115,7 @@ export function RequestsView({ requests, today, onSelect, onCreate, onlyMessages
       <Stat label="Overdue" value={overdue} icon={Clock3} />
       <Stat label="Completed" value={totalComplete} icon={CheckCircle2} />
     </div>}
-    <Panel title={onlyMessages ? 'Messages with your accounting team' : 'Document requests'}
+    <Panel title={onlyMessages ? 'Request replies' : 'Document requests'}
       detail={onlyMessages ? 'Open a request to read and send replies.' : undefined}
       action={onCreate && <button className={primary} onClick={onCreate}><Plus size={15} /> Create request</button>}>
       <div className="grid gap-3 px-5 py-3 sm:grid-cols-[1fr_auto_auto]">
@@ -136,7 +137,9 @@ export function RequestsView({ requests, today, onSelect, onCreate, onlyMessages
             ? request.comments.at(-1)?.message ?? 'No replies yet' : [request.client_name, request.category, formatDate(request.due_on)].filter(Boolean).join(' · ')}</span>
         </span>
         {(request.repeat_monthly || request.series_request_id) && <Status label="Monthly" />}<span className="text-[11px] capitalize text-[#777770]">{request.priority}</span>
-        <Status label={requestStatus(request, today)} /><ArrowUpRight size={15} className="text-[#94948c]" />
+        <Status label={requestStatus(request, today)} />
+        {request.files.length > 0 && requestIsOverdue(request, today) && <Status label="Overdue" />}
+        <ArrowUpRight size={15} className="text-[#94948c]" />
       </button>)}</div>
     </Panel>
   </div>
@@ -199,7 +202,7 @@ const directoryTitles: Record<FirmDirectorySection, string> = {
 }
 
 function documentsAwaitingReview(documents: DocumentRecord[]) {
-  return documents.filter((doc) => documentStatus(doc) === 'Uploaded' && (doc.can_review || doc.can_approve)).length
+  return documents.filter((doc) => documentStatus(doc) === 'In progress' && (doc.can_review || doc.can_approve)).length
 }
 
 function directoryMetrics(section: FirmDirectorySection, records: DirectoryRecords, today: string): Metric[] {
@@ -225,7 +228,7 @@ function directoryMetrics(section: FirmDirectorySection, records: DirectoryRecor
     case 'requests':
       return [
         { label: 'Open requests', value: requests.filter((request) => !request.completed_at).length, icon: Files },
-        { label: 'Overdue requests', value: requests.filter((request) => requestStatus(request, today) === 'Overdue').length, icon: AlertTriangle },
+        { label: 'Overdue requests', value: requests.filter((request) => requestIsOverdue(request, today)).length, icon: AlertTriangle },
         { label: 'Monthly requests', value: requests.filter((request) => request.repeat_monthly || request.series_request_id).length, icon: CalendarDays },
       ]
     case 'tasks':
@@ -369,7 +372,7 @@ export function Dashboard({ data, onNavigate, onSelect, onTask, onUpload }: {
   const { documents, requests, work, navigation } = data
   const isClient = navigation.kind === 'client'
   const approved = documents.filter((doc) => documentStatus(doc) === 'Approved').length
-  const pending = documents.filter((doc) => documentStatus(doc) === 'Uploaded').length
+  const pending = documents.filter((doc) => documentStatus(doc) === 'In progress').length
   const completion = percent(approved, documents.length)
   return <div className="space-y-6">
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -521,7 +524,7 @@ export function ReportsView({ documents, requests, allowExport = true }: { docum
   const completed = requests.filter((request) => request.completed_at)
   const average = completed.length ? completed.reduce((total, request) =>
     total + (new Date(request.completed_at!).getTime() - new Date(request.created_at).getTime()) / 86_400_000, 0) / completed.length : null
-  const statuses = ['Approved', 'Uploaded', 'Rejected', 'Unavailable']
+  const statuses = ['Approved', 'In progress', 'Rejected', 'Unavailable']
   return <div className="space-y-5">
     <div className="grid gap-4 md:grid-cols-3">
       <Stat label="Documents reviewed" value={reviewed.length} icon={Files} />
