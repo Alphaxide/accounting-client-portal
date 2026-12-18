@@ -71,9 +71,13 @@ Uploaded documents are available to permitted workspace members as soon as the
 portal confirms the stored file. Confirmation checks storage metadata.
 Downloads use short-lived signed links to private storage.
 
-Configure the hosted Auth Site URL, delivery settings, and the invitation
-and recovery templates in `supabase/templates` for the deployed portal.
-The templates link recipients to the portal's code entry form.
+Set the hosted Supabase Auth Site URL to the production portal origin and
+configure SMTP for delivery to organization members. Apply the invitation and
+recovery templates in `supabase/templates`. Their single-use links open the
+portal's `/change-password` form. Platform administrators can add users and
+assign an organization role under **Admin settings → Access management**.
+They can share the setup link privately or choose email delivery through Resend
+when the API has a verified `RESEND_FROM_EMAIL` sender.
 
 Private Supabase Storage is the default. External storage settings are
 temporarily hidden from the portal.

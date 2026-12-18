@@ -212,27 +212,44 @@ async function identity(path: string, request: NextRequest) {
   }
   if (path === 'recover') {
     if (!email || email.length > 254) return failure('Enter your work email.', 400)
+    // The email template uses the Supabase Auth Site URL, configured separately for production.
     const response = await auth('recover', { email })
     if (!response.ok && response.status !== 400 && response.status !== 422) return relay(response)
     return json({})
   }
-  if (path === 'verify-recovery') {
-    const token = typeof data.code === 'string' ? data.code.trim() : ''
-    if (!email || !/^\d{6,10}$/.test(token)) return failure('Enter the code from your email.', 400)
-    const response = await auth('verify', { email, token, type: data.mode === 'invite' ? 'invite' : 'recovery' })
-    if (authFailures.includes(response.status)) return failure('This recovery code is invalid or expired.', 400)
+  const hash = typeof data.token_hash === 'string' ? data.token_hash : ''
+  const type = data.type
+  if (!/^[A-Za-z0-9_-]{32,160}$/.test(hash) || (type !== 'invite' && type !== 'recovery')) {
+    return failure('Open the password link from your email or request a new one.', 400)
+  }
+  if (password !== data.confirmation) return failure('The passwords must match.', 400)
+  if (password.length < 12 || new TextEncoder().encode(password).length > 72) {
+    return failure('Use at least 12 characters and a password no longer than 72 bytes.', 400)
+  }
+
+  const link = type + ':' + hash + ':'
+  const saved = request.cookies.get(recovery)?.value
+  let token = saved?.startsWith(link) ? saved.slice(link.length) : undefined
+  let expires = 0
+  if (!token) {
+    const response = await auth('verify', { token_hash: hash, type })
+    if (authFailures.includes(response.status)) return failure('This password link is invalid or expired. Request a new one.', 400)
     if (!response.ok) return relay(response)
     const session = await readSession(response)
-    const result = json({})
-    result.cookies.set(recovery, session.access_token, { ...cookieOptions, maxAge: Math.min(300, session.expires_in) })
+    token = session.access_token
+    expires = Math.min(300, session.expires_in)
+  }
+  const response = await auth('user', { password }, token, 'PUT').catch(() => null)
+  if (!response?.ok) {
+    const result = !response || response.status >= 500 ? failure('Could not save your password. Try again.', 502)
+      : response.status === 401 || response.status === 403 ? failure('This password session expired. Request a new link.', 401)
+        : response.status === 400 || response.status === 422 ? failure('Choose a different password and try again.', 400)
+          : await relay(response)
+    // Auth consumes the link before validating its password policy. Allow a
+    // retry for this same link without creating a normal portal session.
+    if (expires && result.status !== 401) result.cookies.set(recovery, link + token, { ...cookieOptions, maxAge: expires })
     return result
   }
-  const token = request.cookies.get(recovery)?.value
-  if (!token || password.length < 12) return failure('Verify your code and use at least 12 characters.', 400)
-  const fullName = typeof data.full_name === 'string' ? data.full_name.trim() : undefined
-  if (fullName !== undefined && (!fullName || fullName.length > 120)) return failure('Enter your full name.', 400)
-  const response = await auth('user', { password, ...(fullName ? { data: { full_name: fullName } } : {}) }, token, 'PUT')
-  if (!response.ok) return relay(response)
   await auth('logout?scope=global', undefined, token).catch(() => undefined)
   return clear(json({}))
 }
@@ -247,7 +264,7 @@ async function route(request: NextRequest, context: { params: Promise<{ path: st
       const payload = await body(request, 180_000)
       return await authenticated(request, (token) => rust(path, request, token, payload))
     }
-    if (['personal-details', 'session', 'sign-in', 'admin-sign-in', 'sign-out', 'recover', 'verify-recovery', 'reset-password'].includes(path)) {
+    if (['personal-details', 'session', 'sign-in', 'admin-sign-in', 'sign-out', 'recover', 'reset-password'].includes(path)) {
       return await identity(path, request)
     }
     if (!portalPath.test(path)) return failure('Endpoint unavailable.', 404)

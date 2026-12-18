@@ -57,6 +57,15 @@ struct AccessChange {
 }
 
 #[derive(Deserialize)]
+struct WorkspaceUser {
+    email: String,
+    organisation_id: Uuid,
+    role: String,
+    #[serde(default)]
+    email_setup_link: bool,
+}
+
+#[derive(Deserialize)]
 struct DocumentTypeScope {
     workspace_id: Option<Uuid>,
 }
@@ -149,6 +158,13 @@ async fn change(
 ) -> Result<Response, AdminError> {
     let token = bearer(&headers)?;
     supabase.verify_user(token).await?;
+    if matches!(change.operation.as_str(), "add_user" | "create_setup_link") {
+        let input = serde_json::from_value(change.input)
+            .map_err(|_| AdminError::from_status(StatusCode::BAD_REQUEST))?;
+        return add_workspace_user(&supabase, token, input, change.operation == "add_user")
+            .await
+            .map(IntoResponse::into_response);
+    }
     if change.operation == "create_partner" {
         return create_partner(&supabase, token, change.input)
             .await
@@ -167,38 +183,166 @@ async fn create_partner(
     let firm = input["organisation_id"]
         .as_str()
         .and_then(|value| Uuid::parse_str(value).ok())
-        .ok_or_else(|| AdminError::from_status(StatusCode::BAD_REQUEST))?
-        .to_string();
-    let administration = read_rpc(supabase.get("/rest/v1/rpc/read_access_admin", token)?).await?;
-    let organisations = administration["organisations"]
-        .as_array()
-        .ok_or_else(AdminError::unavailable)?;
-    if !organisations
-        .iter()
-        .any(|organisation| organisation["id"] == firm.as_str() && organisation["kind"] == "firm")
-    {
+        .ok_or_else(|| AdminError::from_status(StatusCode::BAD_REQUEST))?;
+    let email = input["email"]
+        .as_str()
+        .ok_or_else(|| AdminError::from_status(StatusCode::BAD_REQUEST))?;
+    add_workspace_user(
+        supabase,
+        token,
+        WorkspaceUser {
+            email: email.to_owned(),
+            organisation_id: firm,
+            role: "firm_partner_owner".to_owned(),
+            email_setup_link: input["email_setup_link"] == true,
+        },
+        true,
+    )
+    .await
+}
+
+async fn add_workspace_user(
+    supabase: &Supabase,
+    token: &str,
+    input: WorkspaceUser,
+    add_membership: bool,
+) -> Result<impl IntoResponse + use<>, AdminError> {
+    let lookup = json!({
+        "email_address": input.email, "organisation": input.organisation_id, "role_name": input.role
+    });
+    let check = || async { read_rpc(rpc(supabase, token, "check_workspace_user", &lookup)?).await };
+    let mut account = check().await?;
+    let email = account["email"]
+        .as_str()
+        .ok_or_else(AdminError::unavailable)?
+        .to_owned();
+
+    if !add_membership && (account["active_membership"] != true || account["needs_setup"] != true) {
         return Err(AdminError::from_status(StatusCode::NOT_FOUND));
     }
 
-    let invitation = json!({
-        "operation": "invite",
-        "input": { "email": input["email"] }
-    });
-    let invitation_sent =
-        invite_if_needed(supabase, token, "change_access_admin", &invitation).await?;
-    let grant = json!({
-        "operation": "grant_membership",
-        "input": {
-            "email": input["email"],
-            "organisation_id": firm,
-            "role": "firm_partner_owner"
+    if account["exists"] == false {
+        let secret = supabase
+            .upload_secret
+            .as_deref()
+            .ok_or_else(AdminError::unavailable)?;
+        let url = supabase
+            .base_url
+            .join("/auth/v1/admin/users")
+            .map_err(|_| AdminError::unavailable())?;
+        let created = supabase
+            .client
+            .post(url)
+            .header("apikey", secret)
+            .json(&json!({
+                "email": email, "email_confirm": false,
+                "app_metadata": { "ledgerly_password_sign_in": true, "ledgerly_password_pending": true }
+            }))
+            .send()
+            .await;
+        // Verify the database result also when Auth timed out or a concurrent request created the account.
+        account = check().await?;
+        if account["exists"] != true {
+            if created.is_ok_and(|response| response.status() == StatusCode::TOO_MANY_REQUESTS) {
+                return Err(AdminError(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "access_admin_unavailable",
+                ));
+            }
+            return Err(AdminError::unavailable());
         }
-    });
-    read_rpc(rpc(supabase, token, "change_access_admin", &grant)?).await?;
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({ "send_invite": invitation_sent })),
-    ))
+    }
+    if add_membership {
+        let grant = json!({
+            "operation": "grant_membership",
+            "input": { "email": email, "organisation_id": input.organisation_id, "role": input.role }
+        });
+        read_rpc(rpc(supabase, token, "change_access_admin", &grant)?).await?;
+    }
+
+    let mut result = json!({ "setup_delivery": "not_needed" });
+    if account["needs_setup"] == true {
+        result = match generate_setup_link(supabase, &email).await {
+            Ok(url)
+                if check().await.is_ok_and(|latest| {
+                    latest["active_membership"] == true && latest["needs_setup"] == true
+                }) =>
+            {
+                if input.email_setup_link && send_setup_with_resend(supabase, &email, &url).await {
+                    json!({ "setup_delivery": "email" })
+                } else {
+                    json!({ "setup_delivery": "link", "setup_url": url.as_str(), "email_failed": input.email_setup_link })
+                }
+            }
+            _ => json!({ "setup_delivery": "failed" }),
+        };
+    }
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
+}
+
+async fn send_setup_with_resend(supabase: &Supabase, email: &str, url: &reqwest::Url) -> bool {
+    let (Ok(key), Ok(sender)) = (
+        std::env::var("RESEND_API_KEY"),
+        std::env::var("RESEND_FROM_EMAIL"),
+    ) else {
+        return false;
+    };
+    if key.trim().is_empty() || sender.trim().is_empty() {
+        return false;
+    }
+    supabase
+        .client
+        .post("https://api.resend.com/emails")
+        .bearer_auth(key.trim())
+        .json(&json!({
+            "from": sender.trim(), "to": [email], "subject": "Set your Ledgerly password",
+            "text": format!("Open this single-use link to set your Ledgerly password:\n\n{url}")
+        }))
+        .send()
+        .await
+        .is_ok_and(|response| response.status().is_success())
+}
+
+async fn generate_setup_link(supabase: &Supabase, email: &str) -> Result<reqwest::Url, AdminError> {
+    let secret = supabase
+        .upload_secret
+        .as_deref()
+        .ok_or_else(AdminError::unavailable)?;
+    let portal = std::env::var("PORTAL_PUBLIC_URL").map_err(|_| AdminError::unavailable())?;
+    let mut link = reqwest::Url::parse(&portal)
+        .and_then(|origin| origin.join("/change-password"))
+        .map_err(|_| AdminError::unavailable())?;
+    if link.scheme() != "https"
+        && !(link.scheme() == "http"
+            && matches!(link.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+    {
+        return Err(AdminError::unavailable());
+    }
+    let url = supabase
+        .base_url
+        .join("/auth/v1/admin/generate_link")
+        .map_err(|_| AdminError::unavailable())?;
+    let response = read_rpc(
+        supabase
+            .client
+            .post(url)
+            .header("apikey", secret)
+            .json(&json!({
+                "type": "recovery", "email": email, "redirect_to": link.as_str()
+            })),
+    )
+    .await?;
+    let hash = response["hashed_token"]
+        .as_str()
+        .filter(|token| {
+            (32..=160).contains(&token.len())
+                && token
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        })
+        .ok_or_else(AdminError::unavailable)?;
+    link.set_fragment(Some(&format!("token_hash={hash}&type=recovery")));
+    Ok(link)
 }
 
 async fn onboard(
@@ -440,14 +584,30 @@ async fn send_invitation(supabase: &Supabase, email: &str) -> Result<(), AdminEr
         .upload_secret
         .as_deref()
         .ok_or_else(AdminError::unavailable)?;
-    let url = supabase
+    send_auth_email(supabase, "invite", email, secret).await
+}
+
+async fn send_auth_email(
+    supabase: &Supabase,
+    action: &str,
+    email: &str,
+    key: &str,
+) -> Result<(), AdminError> {
+    let mut url = supabase
         .base_url
-        .join("/auth/v1/invite")
+        .join(&format!("/auth/v1/{action}"))
         .map_err(|_| AdminError::unavailable())?;
+    if let Ok(origin) = std::env::var("PORTAL_PUBLIC_URL") {
+        let redirect = reqwest::Url::parse(&origin)
+            .and_then(|origin| origin.join("/change-password"))
+            .map_err(|_| AdminError::unavailable())?;
+        url.query_pairs_mut()
+            .append_pair("redirect_to", redirect.as_str());
+    }
     let response = supabase
         .client
         .post(url)
-        .header("apikey", secret)
+        .header("apikey", key)
         .json(&json!({ "email": email }))
         .send()
         .await

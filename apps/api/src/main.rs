@@ -33,6 +33,30 @@ struct User {
 }
 
 #[derive(Deserialize)]
+struct AuthUser {
+    #[serde(flatten)]
+    user: User,
+    #[serde(default)]
+    app_metadata: serde_json::Value,
+}
+
+fn signed_in_with_password(token: &str) -> bool {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
+    token
+        .split('.')
+        .nth(1)
+        .and_then(|payload| URL_SAFE_NO_PAD.decode(payload).ok())
+        .and_then(|payload| serde_json::from_slice::<serde_json::Value>(&payload).ok())
+        .and_then(|claims| {
+            claims["amr"]
+                .as_array()
+                .map(|methods| methods.iter().any(|method| method["method"] == "password"))
+        })
+        .unwrap_or(false)
+}
+
+#[derive(Deserialize)]
 struct Membership {
     organisation_id: Uuid,
     organisation_kind: WorkspaceKind,
@@ -226,7 +250,17 @@ impl WorkspaceProvider for Supabase {
             .map_err(|_| ApiError::Unavailable)?;
 
         match response.status() {
-            StatusCode::OK => response.json().await.map_err(|_| ApiError::Unavailable),
+            StatusCode::OK => {
+                let account: AuthUser = response.json().await.map_err(|_| ApiError::Unavailable)?;
+                // Supabase verified the token above. An email-link session can set a
+                // password, but only a subsequent password sign-in can use the API.
+                if account.app_metadata["ledgerly_password_sign_in"] == true
+                    && !signed_in_with_password(token)
+                {
+                    return Err(ApiError::Unauthenticated);
+                }
+                Ok(account.user)
+            }
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(ApiError::Unauthenticated),
             _ => Err(ApiError::Unavailable),
         }

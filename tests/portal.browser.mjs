@@ -154,6 +154,29 @@ async function openPortal(t, {
   return { page, seen }
 }
 
+test('an emailed password link waits for matching passwords before submitting', async (t) => {
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  const changes = []
+  await page.route('**/api/portal/reset-password', async (route) => {
+    changes.push(route.request().postDataJSON())
+    await route.fulfill({ json: {} })
+  })
+  const tokenHash = 'a'.repeat(64)
+  await page.goto(origin + '/change-password#token_hash=' + tokenHash + '&type=recovery')
+  await page.getByLabel('New password', { exact: true }).fill('A new test password')
+  assert.equal(new URL(page.url()).hash, '')
+  assert.equal(changes.length, 0)
+  await page.getByLabel('Confirm password').fill('A different test password')
+  await page.getByRole('button', { name: 'Save password' }).click()
+  await page.getByText('The passwords must match.').waitFor()
+  assert.equal(changes.length, 0)
+  await page.getByLabel('Confirm password').fill('A new test password')
+  await page.getByRole('button', { name: 'Save password' }).click()
+  await page.getByText('Password saved. Sign in with your new password.').waitFor()
+  assert.deepEqual(changes, [{ token_hash: tokenHash, type: 'recovery', password: 'A new test password', confirmation: 'A new test password' }])
+})
+
 test('an old integrations link opens the workspace without exposing storage settings', async (t) => {
   const { page, seen } = await openPortal(t)
   await page.goto(origin + '/?view=integrations&workspace=' + workspace.id)
@@ -447,6 +470,31 @@ test('the platform administrator can open the dashboard and settings', async (t)
   await page.getByRole('button', { name: 'Activate VAT Return', exact: true }).click()
   await page.getByRole('button', { name: 'Deactivate VAT Return' }).waitFor()
   assert.ok(seen.adminReads >= 2)
+})
+
+test('an administrator can add an organization user and get a setup link without email', async (t) => {
+  const { page } = await openPortal(t, { platformAdmin: true })
+  const setupUrl = 'https://example.com/change-password#token_hash=' + 'b'.repeat(64) + '&type=recovery'
+  let change
+  const organisations = [{ id: workspace.id, kind: 'client', name: workspace.name }]
+  await page.route('**/api/portal/access-admin', async (route) => {
+    if (route.request().method() === 'POST') {
+      change = route.request().postDataJSON()
+      return route.fulfill({ json: { setup_delivery: 'link', setup_url: setupUrl } })
+    }
+    return route.fulfill({ json: { organisations, memberships: [], audit: [] } })
+  })
+  await page.goto(origin + '/admin/settings')
+  await page.getByRole('heading', { name: 'Access management' }).waitFor()
+  await page.getByLabel('Work email').fill('new@example.test')
+  await page.locator('select[name="organisation_id"]').selectOption(workspace.id)
+  await page.locator('select[name="role"]').selectOption('client_accountant')
+  await page.getByRole('button', { name: 'Add user', exact: true }).click()
+  await page.getByRole('heading', { name: 'Password setup link' }).waitFor()
+  assert.equal(await page.getByRole('textbox', { name: 'Password setup link' }).inputValue(), setupUrl)
+  assert.deepEqual(change, { operation: 'add_user', input: {
+    email: 'new@example.test', organisation_id: workspace.id, role: 'client_accountant', email_setup_link: false,
+  } })
 })
 
 test('a platform administrator can save, reload, and remove branding', async (t) => {

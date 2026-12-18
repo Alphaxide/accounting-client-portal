@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(26);
+select plan(31);
 
 insert into auth.users (id, email) values
   ('10000000-0000-4000-8000-000000000001','admin@example.com'),
@@ -29,9 +29,21 @@ set local request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000002","a
 select is(can_access_admin(), false, 'A client owner is not a platform admin');
 select throws_ok('select read_access_admin()', 'PT403', null, 'Admin metadata is restricted');
 select throws_ok($$ select change_access_admin('invite','{"email":"new@example.com"}') $$, 'PT403', null, 'Tenant users cannot trigger invitation dispatch');
+select throws_ok($$ select check_workspace_user('new@example.com','20000000-0000-4000-8000-000000000001','client_owner') $$,
+  'PT403', null, 'Tenant users cannot provision an account');
 
 set local request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","aal":"aal1"}';
 select is(can_access_admin(), true, 'An active platform admin can open administration during the pilot');
+select is(check_workspace_user(' NEW@example.com ','20000000-0000-4000-8000-000000000001','client_owner'),
+  '{"email":"new@example.com","exists":false,"needs_setup":true,"active_membership":false}'::jsonb, 'A valid new member is ready to be provisioned');
+select throws_ok($$ select check_workspace_user('new@example.com','20000000-0000-4000-8000-000000000001','firm_admin_it') $$,
+  'PT400', null, 'The role is validated before provisioning an Auth account');
+
+set local request.jwt.claims = '{"app_metadata":{"ledgerly_password_sign_in":true},"amr":[{"method":"otp"}]}';
+select throws_ok('select require_ledgerly_password_sign_in()', 'PT403', null, 'A password link session does not have Data API access');
+set local request.jwt.claims = '{"app_metadata":{"ledgerly_password_sign_in":true},"amr":[{"method":"password"}]}';
+select lives_ok('select require_ledgerly_password_sign_in()', 'A managed user can use the Data API after password sign-in');
+set local request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","aal":"aal1"}';
 select is(change_access_admin('invite','{"email":"new@example.com"}') ->> 'send_invite', 'true', 'Admin invitation validates the recipient');
 select is(change_access_admin('invite','{"email":"owner@example.com"}') ->> 'send_invite', 'false', 'An existing account does not need a duplicate invite');
 select lives_ok($$ select change_access_admin('create_workspace','{"name":"Second firm fixture","kind":"firm"}') $$, 'An administrator can create a workspace');

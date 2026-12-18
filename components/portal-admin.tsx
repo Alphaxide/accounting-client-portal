@@ -19,7 +19,7 @@ type Administration = {
 }
 
 const operations = [
-  ['invite', 'Invite user'], ['grant_membership', 'Grant workspace role'],
+  ['add_user', 'Add organization user'], ['invite', 'Invite user'],
   ['create_workspace', 'Create workspace'], ['create_entity', 'Create legal entity'], ['create_site', 'Create site'],
   ['assign_accountant', 'Assign accountant'], ['create_engagement', 'Create engagement'], ['change_engagement', 'Change engagement status'],
   ['save_engagement_scope', 'Set engagement scope'], ['assign_partner', 'Assign partner'],
@@ -54,11 +54,12 @@ export function AdminView({ email, section }: { email: string; section: 'dashboa
   function clearChoices() {
     setSelectedOrg(''); setSelectedEntity(''); setSelectedEngagement(''); setSelectedScope(''); setSelectedSite('')
   }
-  const [operation, setOperation] = useState<Operation>('invite')
+  const [operation, setOperation] = useState<Operation>('add_user')
   const [data, setData] = useState<Administration | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [setupUrl, setSetupUrl] = useState('')
 
   useEffect(() => {
     const controller = new AbortController()
@@ -70,15 +71,23 @@ export function AdminView({ email, section }: { email: string; section: 'dashboa
 
   async function mutate(action: string, input: object, form?: HTMLFormElement) {
     if (busy) return
-    setBusy(true); setError(''); setNotice('')
+    setBusy(true); setError(''); setNotice(''); setSetupUrl('')
     try {
-      const result = await portal<{ send_invite?: boolean }>(path, { data: { operation: action, input } })
+      const result = await portal<{
+        send_invite?: boolean; setup_delivery?: 'email' | 'link' | 'failed' | 'not_needed'; setup_url?: string; email_failed?: boolean
+      }>(path, { data: { operation: action, input } })
       form?.reset()
       clearChoices()
-      if (action === 'create_partner') {
-        setNotice(result.send_invite ? 'Partner access granted and invitation sent.' : 'Partner access granted.')
+      if (action === 'add_user' || action === 'create_partner' || action === 'create_setup_link') {
+        const granted = action === 'create_partner' ? 'Partner access granted. ' : action === 'add_user' ? 'Organization role saved. ' : ''
+        if (result.setup_delivery === 'failed') setError(granted + 'Could not create a password link. Try again in User management.')
+        else if (result.setup_delivery === 'email') setNotice(granted + 'The user was emailed a password link.')
+        else if (result.setup_delivery === 'link' && result.setup_url) {
+          setSetupUrl(result.setup_url)
+          setNotice(granted + (result.email_failed ? 'Email delivery failed. Share the setup link below.' : 'Share the setup link below.'))
+        } else setNotice(granted.trim())
       } else if (action === 'invite') {
-        setNotice(result.send_invite ? 'Invitation sent.' : 'The account already exists. You can grant a workspace role.')
+        setNotice(result.send_invite ? 'Invitation sent.' : 'The account already exists. Use Add organization user to grant access.')
       } else {
         setNotice('Changes saved.')
       }
@@ -94,6 +103,10 @@ export function AdminView({ email, section }: { email: string; section: 'dashboa
     event.preventDefault()
     const form = event.currentTarget
     const values = Object.fromEntries(new FormData(form))
+    if (operation === 'add_user') {
+      void mutate(operation, { ...values, email_setup_link: values.email_setup_link === 'on' }, form)
+      return
+    }
     if (operation === 'save_engagement_scope') values.allows_document_review = values.allows_document_review === 'on' ? 'true' : 'false'
     if (operation === 'create_engagement') {
       if (values.ends_at && values.ends_at <= values.starts_at) {
@@ -142,17 +155,31 @@ export function AdminView({ email, section }: { email: string; section: 'dashboa
   return <div className="space-y-5">
     <Feedback>{error}</Feedback>
     {notice && <p role="status" className="text-xs text-[#168708]">{notice}</p>}
-    {!settings && data && <Panel title="Create a partner" detail="Grant partner access to an accounting firm. New users receive an email invitation.">
+    {setupUrl && <Panel title="Password setup link" detail="Share this single-use link privately with the new user.">
+      <div className="space-y-3 p-5">
+        <input className={field} aria-label="Password setup link" value={setupUrl} readOnly onFocus={(event) => event.currentTarget.select()} />
+        <div className="flex flex-wrap gap-2">
+          <button className={secondary} onClick={async () => {
+            try { await navigator.clipboard.writeText(setupUrl); setNotice('Password setup link copied.') }
+            catch { setNotice('Select the URL above and copy it.') }
+          }}>Copy link</button>
+          <button className={secondary} onClick={() => setSetupUrl('')}>Done</button>
+        </div>
+      </div>
+    </Panel>}
+    {!settings && data && <Panel title="Create a partner" detail="Grant partner access to an accounting firm and create a password setup link.">
       {firms.length === 0 ? <Empty>Create an accounting firm workspace in Access management first.</Empty> :
         <form className="space-y-4 p-5" onSubmit={(event) => {
           event.preventDefault()
           const form = event.currentTarget
-          void mutate('create_partner', Object.fromEntries(new FormData(form)), form)
+          const values = new FormData(form)
+          void mutate('create_partner', { ...Object.fromEntries(values), email_setup_link: values.has('email_setup_link') }, form)
         }}>
           <fieldset className="grid gap-3 sm:grid-cols-2" disabled={busy}>
             <Field name="email" label="Partner email" type="email" maxLength={254} required />
             <Select name="organisation_id" label="Accounting firm" values={firms.map((firm) => [firm.id, firm.name])} />
           </fieldset>
+          <label className="flex items-center gap-2 text-xs"><input type="checkbox" name="email_setup_link" /> Email the setup link</label>
           <button className={primary} disabled={busy}>Create partner</button>
         </form>}
     </Panel>}
@@ -183,10 +210,10 @@ export function AdminView({ email, section }: { email: string; section: 'dashboa
           {operations.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
         <fieldset className="grid gap-3 sm:grid-cols-2" key={operation} disabled={busy}>
-          {['invite', 'grant_membership'].includes(operation) && <Field name="email" label="Work email" type="email" maxLength={254} required />}
-          {(operation === 'grant_membership' || ['create_entity', 'create_site', 'assign_accountant'].includes(operation)) &&
-            <Select name="organisation_id" label="Workspace" values={orgChoices} onSelect={(id) => { setSelectedOrg(id); setSelectedEntity('') }} />}
-          {operation === 'grant_membership' && <Select key={selectedOrg} name="role" label="Role" values={roleChoices} />}
+          {['invite', 'add_user'].includes(operation) && <Field name="email" label="Work email" type="email" maxLength={254} required />}
+          {['add_user', 'create_entity', 'create_site', 'assign_accountant'].includes(operation) &&
+            <Select name="organisation_id" label={operation === 'add_user' ? 'Organization' : 'Workspace'} values={orgChoices} onSelect={(id) => { setSelectedOrg(id); setSelectedEntity('') }} />}
+          {operation === 'add_user' && <Select key={selectedOrg} name="role" label="Role" values={roleChoices} />}
           {['create_workspace', 'create_entity', 'create_site'].includes(operation) && <Field name="name" label="Name" maxLength={160} required />}
           {operation === 'create_workspace' && <Select name="kind" label="Workspace type" values={ [['client', 'Business client'], ['firm', 'Accounting team']] } />}
           {['change_engagement', 'save_engagement_scope'].includes(operation) && <Select name="engagement_id" label="Engagement" values={engagementChoices} onSelect={(id) => { setSelectedEngagement(id); setSelectedEntity(''); setSelectedSite('') }} />}
@@ -212,13 +239,14 @@ export function AdminView({ email, section }: { email: string; section: 'dashboa
             <Select key={selectedScope} name="user_id" label="Partner" values={userChoices('firm_partner_owner', assignmentFirm)} />
           </>}
         </fieldset>
-        {operation === 'grant_membership' && roleChoices.some(([role]) => role === 'client_accountant') && <p className="text-xs text-[#62625d]">
+        {operation === 'add_user' && roleChoices.some(([role]) => role === 'client_accountant') && <p className="text-xs text-[#62625d]">
           A Client Accountant also needs an entity-wide assignment to upload documents. Use Assign accountant after saving the role.
         </p>}
+        {operation === 'add_user' && <label className="flex items-center gap-2 text-xs"><input type="checkbox" name="email_setup_link" /> Email the setup link</label>}
         {operation === 'assign_accountant' && <p className="text-xs text-[#62625d]">
           Choose All sites (entity-wide) to allow document uploads for the selected legal entity.
         </p>}
-        <button className={primary} disabled={busy}><ShieldCheck size={15} /> {operation === 'invite' ? 'Send invitation' : 'Save changes'}</button>
+        <button className={primary} disabled={busy}><ShieldCheck size={15} /> {operation === 'invite' ? 'Send invitation' : operation === 'add_user' ? 'Add user' : 'Save changes'}</button>
       </form>
     </Panel>}
     {settings && selectedAssignment && <Panel title="File permissions" detail="Set what each assigned partner can do for this client entity.">
@@ -251,13 +279,10 @@ export function AdminView({ email, section }: { email: string; section: 'dashboa
           <p className="mt-1 text-[#777770]">{organisationName(member.organisation_id)} · {roleNames[member.role]}</p></div>
         {!member.revoked_at && <div className="space-y-1">
           {member.setup_status && <Status label={member.setup_status === 'ready' ? 'Password set' : member.setup_status === 'invited' ? 'Invitation pending' : 'Setup pending'} />}
-          {member.setup_status && member.setup_status !== 'ready' && <button className={secondary} disabled={busy} onClick={async () => {
-            setBusy(true); setError(''); setNotice('')
-            try {
-              await portal('recover', { data: { email: member.email } })
-              setNotice('Requested a new password setup email for ' + member.email + '.')
-            } catch (problem) { setError((problem as Error).message) } finally { setBusy(false) }
-          }}>Send setup code</button>}
+          {member.setup_status && member.setup_status !== 'ready' && <div className="flex flex-wrap gap-2">
+            <button className={secondary} disabled={busy} onClick={() => void mutate('create_setup_link', member)}>Create setup link</button>
+            <button className={secondary} disabled={busy} onClick={() => void mutate('create_setup_link', { ...member, email_setup_link: true })}>Email setup link</button>
+          </div>}
         </div>}
         <Status label={member.revoked_at ? 'Revoked' : 'Active'} />
         {!member.revoked_at && member.email !== email && <button className={secondary} disabled={busy}
